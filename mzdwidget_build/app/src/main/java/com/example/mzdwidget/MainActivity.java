@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
     private CheckBox cbWearEnable, cbSoundEnable;
     private Spinner spBtMode, spUnlockSound, spLockSound;
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
-    private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec;
+    private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
     private TextView tvBtRssiValue, tvBtLockRssiValue;
     private SeekBar sbBtRssi, sbBtLockRssi;
     private TextView tvUnlockSound, tvLockSound;
@@ -297,6 +297,12 @@ public class MainActivity extends Activity {
                 Prefs.gattIntervalSec(this), 10, 300, "秒", v -> {
                     Prefs.setGattIntervalSec(this, v);
                     tvGattIntervalSec.setText(v + " 秒");
+                });
+        tvGattReconnectSec = findViewById(R.id.tv_gatt_reconnect_sec);
+        setupGattSlider(R.id.sb_gatt_reconnect, R.id.tv_gatt_reconnect_sec,
+                Prefs.gattReconnectSec(this), 3, 60, "秒", v -> {
+                    Prefs.setGattReconnectSec(this, v);
+                    tvGattReconnectSec.setText(v + " 秒");
                 });
 
         refreshBtDeviceText();

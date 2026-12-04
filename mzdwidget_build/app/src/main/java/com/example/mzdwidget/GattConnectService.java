@@ -50,7 +50,7 @@ public class GattConnectService extends Service {
     private static final String CHANNEL_ID = "mzd_gatt_connect";
     private static final int NOTIF_ID = 8803;
     private static final long TICK_MS = 1000L;
-    private static final long RECONNECT_MS = 10 * 1000L; // 断开后每 10 秒尝试重连（autoConnect=false）
+    // v1.9.56：重连间隔改为可配置（Prefs.gattReconnectSec，默认10秒，3~60可调）
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -129,7 +129,9 @@ public class GattConnectService extends Service {
                 } else {
                     // 断开后定时重连（连着时不重复发起）。连接发起后长时间无回调时
                     // gatt 可能非空却一直没连上——先清理旧对象再重连，避免永久卡死。
-                    if (!connected && now - lastConnectAt >= RECONNECT_MS) {
+                    // v1.9.56：间隔读用户滑块（3~60秒），拖动即时生效，无需重启服务。
+                    long reconnectMs = Prefs.gattReconnectSec(getApplicationContext()) * 1000L;
+                    if (!connected && now - lastConnectAt >= reconnectMs) {
                         if (gatt != null) {
                             try { gatt.close(); } catch (Exception ignored) { }
                             gatt = null;

@@ -31,6 +31,7 @@ public final class Prefs {
     private static final String K_GATT_CONNECT_SEC = "gatt_connect_sec";   // 稳定连接多久判靠近（默认3秒）
     private static final String K_GATT_DISCONNECT_SEC = "gatt_disconnect_sec"; // 稳定断开多久判离开（默认5秒）
     private static final String K_GATT_INTERVAL_SEC = "gatt_interval_sec"; // 两次判定操作最小间隔（默认60秒）
+    private static final String K_GATT_RECONNECT_SEC = "gatt_reconnect_sec"; // v1.9.56：断开后重连间隔（默认10秒）
 
     // 外观设置（独立 prefs，清凭证时不影响）
     private static final String K_BRAND_TEXT = "brand_text";
@@ -199,6 +200,15 @@ public final class Prefs {
     }
     public static void setGattIntervalSec(Context c, int sec) {
         btPrefs(c).edit().putInt(K_GATT_INTERVAL_SEC, clamp(sec, 10, 300, 60)).apply();
+    }
+
+    /** v1.9.56：断开后多久重连一次，默认 10 秒，可调 3~60 */
+    public static int gattReconnectSec(Context c) {
+        int v = btPrefs(c).getInt(K_GATT_RECONNECT_SEC, 10);
+        return (v < 3 || v > 60) ? 10 : v;
+    }
+    public static void setGattReconnectSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_GATT_RECONNECT_SEC, clamp(sec, 3, 60, 10)).apply();
     }
 
     private static int clamp(int v, int min, int max, int def) {

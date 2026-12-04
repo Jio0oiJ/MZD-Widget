@@ -522,6 +522,17 @@
                         android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:max="290" android:layout_marginTop="2dp" />
 
+                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="断开后多久重连一次" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
+                    <TextView android:id="@+id/tv_gatt_reconnect_sec"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="10 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_gatt_reconnect"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="57" android:layout_marginTop="2dp" />
+
                     <TextView
                         android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:text="滑动即时生效，无需重启服务。连接状态与判定结果见状态栏通知和指令日志。"
