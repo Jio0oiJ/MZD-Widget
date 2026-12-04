@@ -199,18 +199,15 @@ public class GattConnectService extends Service {
         }
     }
 
-    /** API31+ 蓝牙权限自检（与 BleScanService.hasPermission 同款，缺 CONNECT 即视为不可用） */
+    /** 权限自检：与 UI / BLE 方案共用同一口径，避免部分授权状态下僵尸连接 */
     private boolean hasPermission() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            return android.content.pm.PackageManager.PERMISSION_GRANTED
-                    == checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT);
-        }
-        return true;
+        return BtPerms.granted(this);
     }
 
     /** 方案/权限/全局 WiFi 节电闸门变化：停服，杜绝僵尸服务继续连接或下发指令 */
     private boolean shouldStop() {
-        return Prefs.autoMode(this) != 2 || !hasPermission() || !BtWifiGuard.bluetoothAllowed(this);
+        return Prefs.autoMode(this) != 2 || !hasPermission()
+                || !BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this);
     }
 
     private void stopByPolicy(String reason) {

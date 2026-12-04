@@ -17,7 +17,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -204,11 +203,11 @@ public class BleScanService extends Service {
             if (dev == null || !isTarget(result)) return;
             diagHit.incrementAndGet();
             int rssi = result.getRssi();
-            lastRssi = rssi;
-            hasRssi = true;
-            int threshold = Prefs.btRssiThreshold(getApplicationContext());
-            // 127 是 Android 的无效 RSSI 哨兵值，必须排除，否则走远时反而恒达标。
+            // 127 是 Android 的无效 RSSI 哨兵值：既不参与判定，也不能当真实信号显示
+            // （否则通知栏会把「没信号」显示成「信号强」）。
             boolean valid = rssi != 127;
+            if (valid) { lastRssi = rssi; hasRssi = true; }
+            int threshold = Prefs.btRssiThreshold(getApplicationContext());
             boolean strongEnough = valid && rssi >= threshold;
             if (strongEnough) lastSeen = now;   // 仅用于通知栏「多久前可见」
             else diagWeak.incrementAndGet();
@@ -230,6 +229,8 @@ public class BleScanService extends Service {
                         if (stopped) return;
                         CarActions.onBlePresent(getApplicationContext(),
                             (ok, msg) -> {
+                                // v1.9.58：车况网络等待期间可能已停服/切方案，回调不得再改状态
+                                if (stopped) return;
                                 // ok=false = 动作失败或车况不可用待重试：复位 present，让后续扫描重试。
                                 // onBlePresent 的确定性跳过（已解锁/发动机启动）仍返回 ok=true，不误复位。
                                 if (!ok) { setPresent(false); clearTrend(); }
@@ -249,7 +250,7 @@ public class BleScanService extends Service {
                     new Thread(() -> {
                         if (stopped) return; // v1.9.21：STOP 后不再发锁车指令
                         CarActions.onBleAbsent(getApplicationContext(),
-                            (ok, msg) -> onActionResult(ok, msg));
+                            (ok, msg) -> { if (!stopped) onActionResult(ok, msg); });
                     }, "mzd-ble-absent").start();
                 }
             }
@@ -434,8 +435,8 @@ public class BleScanService extends Service {
         stopped = false; // 服务被复用重新启动时撤销停止标志
         startAsForeground();
 
-        if (!Prefs.btEnabled(this) || !hasPermission()) {
-            CarActions.logMsg("BLE 自动控车未开启或缺少蓝牙权限");
+        if (!Prefs.btEnabled(this) || !hasPermission() || !Prefs.isLoggedIn(this)) {
+            CarActions.logMsg("BLE 自动控车未开启、未登录或缺少蓝牙权限");
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
@@ -507,9 +508,9 @@ public class BleScanService extends Service {
             }
         }
 
-        // v1.9.57：全局 WiFi 节电闸门复核（网络回调丢失时的兜底）。闸门关闭即停服，
-        // 保证连 WiFi 时不再扫描、不持唤醒锁、不继续任何离开判定。
-        if (!BtWifiGuard.bluetoothAllowed(this)) {
+        // v1.9.58：全局 WiFi 节电闸门 + 登录状态复核（网络回调丢失时的兜底）。
+        // 任一不满足即停服：不再扫描、不持唤醒锁、不继续任何离开判定。
+        if (!BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this)) {
             stopped = true;
             stopScanInternal();
             clearTrend();
@@ -719,18 +720,8 @@ public class BleScanService extends Service {
     }
 
     private boolean hasPermission() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            // v1.9.5：SCAN 与 CONNECT 必须同时授予。MainActivity.hasBtPermission() 已同时校验两者，
-            // 这里若只查 SCAN，会在「给了 SCAN、拒了 CONNECT」的部分授权状态下误判为有权限，
-            // 随后 isEnabled()/getBluetoothLeScanner() 抛 SecurityException 杀死看门狗。
-            return checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)
-                    == PackageManager.PERMISSION_GRANTED
-                    && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-                    == PackageManager.PERMISSION_GRANTED;
-        }
-        return Build.VERSION.SDK_INT < 23
-                || checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED;
+        // v1.9.58：统一由 BtPerms 判定（API31+ SCAN 与 CONNECT 必须同时授予）
+        return BtPerms.granted(this);
     }
 
     /**

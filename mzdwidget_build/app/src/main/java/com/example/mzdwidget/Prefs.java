@@ -20,7 +20,6 @@ public final class Prefs {
     // v1.9.57：WiFi 下禁用蓝牙节电（默认开）。连 WiFi 视为在室内，全局暂停 BLE 扫描/GATT 连接重连。
     private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
-    private static final String K_BT_AWAY_SEC = "bt_away_sec"; // BLE 扫描：离开判定秒数
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
     private static final String K_BT_LOCK_RSSI = "bt_lock_rssi_threshold"; // v1.9.22 BLE 上锁信号阈值（dBm，负整数，独立滞回）
     private static final String K_BT_UNLOCK_LATCH = "bt_unlock_latch"; // BLE 方案：本次靠近是否已解锁过
@@ -248,12 +247,6 @@ public final class Prefs {
     }
     public static void setLockSound(Context c, String v) {
         btPrefs(c).edit().putString(K_LOCK_SOUND, v == null ? "1" : v).apply();
-    }
-
-    /** BLE 扫描：连续多少秒扫不到目标设备即判定离开，默认 30 秒 */
-    public static int btAwaySec(Context c) { return btPrefs(c).getInt(K_BT_AWAY_SEC, 30); }
-    public static void setBtAwaySec(Context c, int sec) {
-        btPrefs(c).edit().putInt(K_BT_AWAY_SEC, Math.max(10, Math.min(600, sec))).apply();
     }
 
     /**

@@ -68,31 +68,20 @@ public final class CarActions {
         }
     }
 
-    /** 兼容旧调用：未标注触发原因 */
-    public static void send(Context c, String cmd, int bootTime) throws Exception {
-        send(c, cmd, bootTime, "手动/未标注");
-    }
-
     /** 发送启动指令（boot_time=15） */
     public static void start(Context c, String reason) throws Exception {
         send(c, Api.CMD_START, 15, reason);
     }
-
-    public static void start(Context c) throws Exception { start(c, "手动启动"); }
 
     /** 发送解锁指令 */
     public static void unlock(Context c, String reason) throws Exception {
         send(c, Api.CMD_UNLOCK, -1, reason);
     }
 
-    public static void unlock(Context c) throws Exception { unlock(c, "手动解锁"); }
-
     /** 发送上锁指令 */
     public static void lock(Context c, String reason) throws Exception {
         send(c, Api.CMD_LOCK, -1, reason);
     }
-
-    public static void lock(Context c) throws Exception { lock(c, "手动上锁"); }
 
     /**
      * 一键启动：状态确认式三步流程（v1.8，取代旧的固定 15 秒盲等）。
@@ -226,8 +215,9 @@ public final class CarActions {
     private static Api.CarState poll(Context c, String phase, long retryMs, int maxRetry,
                                      StateMatch match, Resend onTimeout) throws Exception {
         for (int attempt = 0; attempt <= maxRetry; attempt++) {
-            long roundStart = System.currentTimeMillis();
-            while (System.currentTimeMillis() - roundStart < retryMs) {
+            // v1.9.58：轮询计时改用单调时钟，避免系统时间被手动/自动校时拉长或缩短等待窗口
+            long roundStart = android.os.SystemClock.elapsedRealtime();
+            while (android.os.SystemClock.elapsedRealtime() - roundStart < retryMs) {
                 // v1.9.2：每轮首查失败先重试一次，第二轮仍失败才终止（不重发指令、不进下一步）
                 Api.CarState s = queryWithRetry(c, phase + "[第" + (attempt + 1) + "轮]");
                 if (s == null) {

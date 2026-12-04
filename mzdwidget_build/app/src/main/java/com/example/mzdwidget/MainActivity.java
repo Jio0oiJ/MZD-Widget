@@ -236,6 +236,7 @@ public class MainActivity extends Activity {
         btnLogout.setOnClickListener(v -> {
             Prefs.clear(this);
             onCredentialChanged();
+            stopWearRelayService(); // v1.9.58：退出登录同时停手环转发，避免无凭证后台空转
             etToken.setText(""); etCarid.setText(""); etPass.setText("");
             refreshStatusText();
             refreshWidget();
@@ -796,6 +797,8 @@ public class MainActivity extends Activity {
 
     /** 电瓶电压不足警示窗；同时复用了锁车两声提示音（由 CarStateCache 触发）。 */
     private void showLowVoltageDialog(double voltage) {
+        // v1.9.58：低电压广播可能在 Activity 正销毁时送达，直接 show 会抛 BadTokenException
+        if (isFinishing() || isDestroyed()) return;
         String msg = "当前电瓶电压 " + String.format("%.1f", voltage) + " V，低于 11.8 V。\n"
                 + "请及时检查车辆电瓶 / 充电系统。";
         new AlertDialog.Builder(this)
@@ -822,17 +825,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasBtPermission() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            return checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)
-                    == PackageManager.PERMISSION_GRANTED
-                    && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-                    == PackageManager.PERMISSION_GRANTED;
-        }
-        if (Build.VERSION.SDK_INT >= 23) {
-            return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    == PackageManager.PERMISSION_GRANTED;
-        }
-        return true;
+        return BtPerms.granted(this);
     }
 
     private void requestBtPermission() {
@@ -1226,5 +1219,8 @@ public class MainActivity extends Activity {
     private void onCredentialChanged() {
         CarStateCache.get(this).invalidate();
         CarWidget.clearStatusOnCredentialChange(this);
+        // v1.9.58：凭证变更后重新对齐自动控车服务——退出登录立即停 BLE/GATT，
+        // 重新登录则按用户保存的方案恢复（闸门内已含登录状态判断）。
+        BtWifiGuard.apply(this);
     }
 }

@@ -3,7 +3,6 @@ package com.example.mzdwidget;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -95,7 +94,7 @@ public final class BtWifiGuard {
         Context app = c.getApplicationContext();
         int mode = Prefs.autoMode(app);
         String mac = Prefs.btMac(app);
-        boolean deviceReady = mac != null && !mac.isEmpty() && hasBtPermission(app);
+        boolean deviceReady = mac != null && !mac.isEmpty() && BtPerms.granted(app) && Prefs.isLoggedIn(app);
         boolean allowed = bluetoothAllowed(app); // 未开启节电选项时恒为 true
         boolean wantBle = allowed && mode == 1 && deviceReady;
         boolean wantGatt = allowed && mode == 2 && deviceReady;
@@ -185,13 +184,4 @@ public final class BtWifiGuard {
         return false;
     }
 
-    /** 与 BleScanService.hasPermission 同口径：API31+ SCAN 与 CONNECT 必须同时授予 */
-    private static boolean hasBtPermission(Context c) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            return PackageManager.PERMISSION_GRANTED == c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)
-                    && PackageManager.PERMISSION_GRANTED == c.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT);
-        }
-        return Build.VERSION.SDK_INT < 23
-                || PackageManager.PERMISSION_GRANTED == c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION);
-    }
 }

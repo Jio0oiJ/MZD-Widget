@@ -43,7 +43,6 @@ public class CarWidget extends AppWidgetProvider {
     private static final int FAST_REQ_CODE = 21;                // 快刷闹钟专用 PendingIntent 编号
     private static final int PERIOD_REQ_CODE = 22;              // 5 分钟周期闹钟专用编号
     private static final int SMART_UNLOCK_REQ_CODE = 23;        // 一键启动解锁兜底闹钟编号
-    private static final long SMART_FALLBACK_MS = 18000L;       // 旧版兜底延时（v1.8 起已停用，仅为兼容残留覆盖安装的闹钟）
     private static final String SMART_PREFS = "mzd_smart";
     private static final String KEY_SMART_UNLOCK_AT = "last_smart_unlock_at";
     private static final long SMART_DONE_WINDOW_MS = 60000L;    // 该窗口内视为本次流程已解锁
@@ -182,20 +181,6 @@ public class CarWidget extends AppWidgetProvider {
         try {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (am != null) am.cancel(smartUnlockIntent(c));
-        } catch (Exception ignored) { }
-    }
-
-    static void scheduleSmartUnlockFallback(Context c) {
-        try {
-            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
-            PendingIntent pi = smartUnlockIntent(c);
-            long at = SystemClock.elapsedRealtime() + SMART_FALLBACK_MS;
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            }
         } catch (Exception ignored) { }
     }
 
