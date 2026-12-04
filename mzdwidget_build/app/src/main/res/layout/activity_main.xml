@@ -116,7 +116,7 @@
                         android:text="›" android:textColor="#9AA3AE" android:textSize="24sp" />
                 </LinearLayout>
 
-                <!-- 分类入口：BLE 自动控车 -->
+                <!-- 分类入口：蓝牙自动控车（BLE / GATT 合并） -->
                 <LinearLayout android:id="@+id/btn_go_ble"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="horizontal" android:clickable="true"
@@ -126,10 +126,10 @@
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
                         android:layout_weight="1" android:orientation="vertical">
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="BLE 自动控车" android:textColor="#212121"
+                            android:text="蓝牙自动控车" android:textColor="#212121"
                             android:textSize="15sp" android:textStyle="bold" />
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="扫描设备、解锁/上锁阈值、信号诊断" android:textColor="#888888" android:textSize="12sp"
+                            android:text="选择蓝牙设备、BLE/GATT 方案与阈值" android:textColor="#888888" android:textSize="12sp"
                             android:layout_marginTop="4dp" />
                     </LinearLayout>
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -170,26 +170,6 @@
                             android:textSize="15sp" android:textStyle="bold" />
                         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:text="解锁/上锁音效、总开关、试听" android:textColor="#888888" android:textSize="12sp"
-                            android:layout_marginTop="4dp" />
-                    </LinearLayout>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                        android:text="›" android:textColor="#9AA3AE" android:textSize="24sp" />
-                </LinearLayout>
-
-                <!-- 分类入口：GATT 连接判定（v1.9.52） -->
-                <LinearLayout android:id="@+id/btn_go_gatt"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:clickable="true"
-                    android:background="@drawable/title_card"
-                    android:padding="16dp" android:layout_marginTop="8dp"
-                    android:layout_marginLeft="12dp" android:layout_marginRight="12dp">
-                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
-                        android:layout_weight="1" android:orientation="vertical">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="GATT 连接判定" android:textColor="#212121"
-                            android:textSize="15sp" android:textStyle="bold" />
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text="主动连接设备、稳定时长与判定间隔" android:textColor="#888888" android:textSize="12sp"
                             android:layout_marginTop="4dp" />
                     </LinearLayout>
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -418,7 +398,7 @@
                     android:textColor="#999999" android:textSize="12sp" android:paddingTop="18dp" />
             </LinearLayout>
 
-            <!-- ==================== 二级页：BLE 自动控车 ==================== -->
+            <!-- ==================== 二级页：蓝牙自动控车（BLE / GATT 合并） ==================== -->
             <LinearLayout android:id="@+id/page_ble"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="vertical" android:visibility="gone"
@@ -426,15 +406,29 @@
 
                 <TextView
                     android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="BLE 扫描自动控车（无需连接）" android:textStyle="bold"
+                    android:text="蓝牙自动控车" android:textStyle="bold"
                     android:textColor="#8A1A2B" android:textSize="15sp" />
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="后台只扫已选设备：有信号时每 0.3 秒采样，取 10 个点求均值去抖，再看均值整体是变强还是变弱——达标且不再走低才解锁，低于阈值且持续走低才上锁。单帧抖动不算数。停扫、熄屏或掉线导致信号断崖式消失没有渐变过程，判为异常、不触发锁车。连 WiFi 时自动停扫省电，断开后恢复。无需配对或连接。"
+                    android:text="BLE 扫描与 GATT 连接共用同一台蓝牙设备。先在下拉框选择方案，再在下方调整对应参数；两套方案互斥，切换即停另一套服务。"
                     android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="6dp" />
+
+                <TextView
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="自动控车方案" android:textColor="#555555"
+                    android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="12dp" />
+                <Spinner android:id="@+id/sp_bt_mode"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:background="@drawable/btn_round_light" android:layout_marginTop="4dp" />
+                <TextView android:id="@+id/tv_bt_mode_hint"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="当前未启用自动控车。选择 BLE 或 GATT 后显示对应阈值选项。"
+                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="6dp"
+                    android:visibility="gone" />
+
                 <Button android:id="@+id/btn_pick_bt"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="扫描并选择附近的 BLE 设备" android:textSize="14sp" android:layout_marginTop="10dp"
+                    android:text="选择蓝牙设备" android:textSize="14sp" android:layout_marginTop="10dp"
                     android:backgroundTint="#2E7D6B" android:textColor="#FFFFFF" />
 
                 <TextView android:id="@+id/tv_bt_device"
@@ -442,60 +436,97 @@
                     android:text="当前设备：未选择" android:textColor="#607080"
                     android:textSize="12.5sp" android:layout_marginTop="8dp" />
 
-                <TextView android:id="@+id/tv_ble_diag"
+                <!-- ==================== BLE 方案：拖动阈值 ==================== -->
+                <LinearLayout android:id="@+id/section_ble"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="" android:textColor="#888888"
-                    android:textSize="11.5sp" android:layout_marginTop="6dp"
-                    android:lineSpacingExtra="2dp" />
+                    android:orientation="vertical" android:visibility="gone">
 
-                <TextView
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="离开判定时间（已改为去抖趋势判定，此项不再生效）" android:textColor="#555555"
-                    android:textSize="13sp" android:layout_marginTop="10dp" />
-                <EditText android:id="@+id/et_bt_away"
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="BLE 扫描方案（无需连接）：每 0.3 秒采样，10 点均值去抖；均值达标且不再走低才解锁，跌破上锁阈值且持续走低才上锁。连 WiFi 自动停扫省电。"
+                        android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="10dp" />
+
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="解锁信号阈值（dBm，-100 ~ -30，默认 -70）" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="12dp" />
+                    <TextView android:id="@+id/tv_bt_rssi_value"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="-70 dBm" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_bt_rssi"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="70" android:layout_marginTop="2dp" />
+
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="上锁信号阈值（dBm，默认 -78；不高于解锁阈值形成滞回）" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
+                    <TextView android:id="@+id/tv_bt_lock_rssi_value"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="-78 dBm" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_bt_lock_rssi"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="70" android:layout_marginTop="2dp" />
+
+                    <TextView android:id="@+id/tv_ble_diag"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="" android:textColor="#888888"
+                        android:textSize="11.5sp" android:layout_marginTop="8dp"
+                        android:lineSpacingExtra="2dp" />
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="滑动即时生效。长按信号诊断文字可清空计数。"
+                        android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="6dp" />
+                </LinearLayout>
+
+                <!-- ==================== GATT 方案：拖动时长 ==================== -->
+                <LinearLayout android:id="@+id/section_gatt"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:enabled="false" android:hint="30" android:inputType="number"
-                    android:padding="10dp" android:background="@drawable/btn_round_light"
-                    android:textSize="14sp" android:layout_marginTop="6dp" android:maxLines="1" />
+                    android:orientation="vertical" android:visibility="gone">
 
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="解锁信号阈值（dBm，-100~ -30，默认 -70；越接近0越近）" android:textColor="#555555"
-                    android:textSize="13sp" android:layout_marginTop="10dp" />
-                <EditText android:id="@+id/et_bt_rssi"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:hint="-70" android:inputType="numberSigned"
-                    android:padding="10dp" android:background="@drawable/btn_round_light"
-                    android:textSize="14sp" android:layout_marginTop="6dp" android:maxLines="1" />
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="GATT 连接方案：主动连接同一台设备，稳定连上 N 秒判靠近解锁，稳定断开 M 秒判离开上锁；操作前实时查车况，行驶中不动作。"
+                        android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="10dp" />
 
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="上锁信号阈值（dBm，默认 -78；建议低于解锁阈值形成滞回，防临界抖动）" android:textColor="#555555"
-                    android:textSize="13sp" android:layout_marginTop="10dp" />
-                <EditText android:id="@+id/et_bt_lock_rssi"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:hint="-78" android:inputType="numberSigned"
-                    android:padding="10dp" android:background="@drawable/btn_round_light"
-                    android:textSize="14sp" android:layout_marginTop="6dp" android:maxLines="1" />
+                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="稳定连接多久判定靠近（解锁）" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="12dp" />
+                    <TextView android:id="@+id/tv_gatt_connect_sec"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="3 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_gatt_connect"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="29" android:layout_marginTop="2dp" />
 
-                <CheckBox android:id="@+id/cb_bt_enable"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="启用 BLE 扫描自动控车" android:textSize="14sp"
-                    android:layout_marginTop="8dp" />
+                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="稳定断开多久判定离开（上锁）" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
+                    <TextView android:id="@+id/tv_gatt_disconnect_sec"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="5 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_gatt_disconnect"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="59" android:layout_marginTop="2dp" />
 
-                <!-- v1.9.52：BLE 页内的 GATT 开关（与 GATT 页开关同步，二者互斥于 BLE 扫描） -->
-                <View android:layout_width="match_parent" android:layout_height="1dp"
-                    android:background="#E0E0E0" android:layout_marginTop="16dp" android:layout_marginBottom="12dp" />
-                <CheckBox android:id="@+id/cb_gatt_enable_ble"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="改用 GATT 连接判定（与 BLE 扫描互斥）" android:textSize="14sp" />
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="开启后自动关闭 BLE 扫描，改用主动连接设备判定靠近/离开。时间参数在首页「GATT 连接判定」页调整。"
-                    android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="4dp" />
+                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="两次判定操作强制最小间隔" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
+                    <TextView android:id="@+id/tv_gatt_interval_sec"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="60 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
+                        android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_gatt_interval"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="290" android:layout_marginTop="2dp" />
 
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="长按信号诊断文字可清空计数。"
-                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="6dp" />
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="滑动即时生效，无需重启服务。连接状态与判定结果见状态栏通知和指令日志。"
+                        android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="10dp" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- ==================== 二级页：手环遥控 ==================== -->
@@ -523,71 +554,6 @@
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="诊断结果在「保活与日志 → 查看指令日志」里查看。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="6dp" />
-            </LinearLayout>
-
-            <!-- ==================== 二级页：GATT 连接判定（v1.9.52） ==================== -->
-            <LinearLayout android:id="@+id/page_gatt"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="vertical" android:visibility="gone"
-                android:padding="18dp">
-
-                <CheckBox android:id="@+id/cb_gatt_enable"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="启用 GATT 连接判定自动控车" android:textSize="15sp"
-                    android:textStyle="bold" />
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="主动连接 BLE 设置里选定的设备：稳定连上 N 秒判靠近解锁，稳定断开 M 秒判离开上锁；两次判定强制最小间隔。操作前实时查车况，行驶中不动作。本方案的安全判定与闩锁完全独立于 BLE 扫描，两者为单选方案：勾选本方案会自动关闭 BLE 扫描，开机沿用本方案。"
-                    android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="4dp" />
-
-                <TextView android:id="@+id/tv_gatt_device"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="当前设备：未选择（请在 BLE 页扫描选择）" android:textColor="#607080"
-                    android:textSize="12.5sp" android:layout_marginTop="10dp" />
-
-                <View android:layout_width="match_parent" android:layout_height="1dp"
-                    android:background="#E0E0E0" android:layout_marginTop="18dp" android:layout_marginBottom="8dp" />
-
-                <!-- 稳定连接时长 -->
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="稳定连接多久判定靠近（解锁）" android:textColor="#555555"
-                    android:textSize="13sp" android:textStyle="bold" />
-                <TextView android:id="@+id/tv_gatt_connect_sec"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="3 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
-                    android:layout_marginTop="2dp" />
-                <SeekBar android:id="@+id/sb_gatt_connect"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:max="29" android:layout_marginTop="2dp" />
-
-                <!-- 稳定断开时长 -->
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="稳定断开多久判定离开（上锁）" android:textColor="#555555"
-                    android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
-                <TextView android:id="@+id/tv_gatt_disconnect_sec"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="5 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
-                    android:layout_marginTop="2dp" />
-                <SeekBar android:id="@+id/sb_gatt_disconnect"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:max="59" android:layout_marginTop="2dp" />
-
-                <!-- 判定间隔 -->
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="两次判定操作强制最小间隔" android:textColor="#555555"
-                    android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="14dp" />
-                <TextView android:id="@+id/tv_gatt_interval_sec"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="60 秒" android:textColor="#8A1A2B" android:textSize="15sp" android:textStyle="bold"
-                    android:layout_marginTop="2dp" />
-                <SeekBar android:id="@+id/sb_gatt_interval"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:max="290" android:layout_marginTop="2dp" />
-
-                <TextView
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="滑动即时生效，无需重启服务。连接状态与判定结果见状态栏通知和指令日志。"
-                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="10dp" />
             </LinearLayout>
 
             <!-- ==================== 二级页：提示音 ==================== -->

@@ -65,8 +65,7 @@ public class MainActivity extends Activity {
 
     private EditText etPhone, etPass, etToken, etCarid;
     private TextView tvStatus, tvBtDevice, tvBleDiag, tvTitleBrand, tvPreviewBrand, tvPreviewStatus;
-    private EditText etBrandText, etBrandColor, etStatusNormalColor, etStatusAlertColor, etBtAway, etBtRssi, etBtLockRssi;
-    private boolean updatingThresholdUi = false; // v1.9.23：阈值输入框互相刷新时防 TextWatcher 重入
+    private EditText etBrandText, etBrandColor, etStatusNormalColor, etStatusAlertColor;
     private Button btnLogin, btnSaveToken, btnRefresh, btnLogout, btnRootImport, btnPickBt, btnSaveAppearance, btnViewLog, btnAccessibility, btnWearDiag;
 
     /** v1.9.39：接收 WearRelayService 的互联诊断结果并显示在日志区 */
@@ -77,17 +76,15 @@ public class MainActivity extends Activity {
             logMsg("【手环诊断】" + (text == null ? "无结果" : text));
         }
     };
-    private CheckBox cbBtEnable, cbWearEnable, cbSoundEnable;
-    private CheckBox cbGattEnable, cbGattEnableBle; // v1.9.52：两处 GATT 开关（独立页 / BLE 页）同步
-    private TextView tvGattDevice, tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec;
-    private boolean suppressGattToggle = false; // 两开关同步 / 互斥回弹时屏蔽回调
-    private Spinner spUnlockSound, spLockSound;
+    private CheckBox cbWearEnable, cbSoundEnable;
+    private Spinner spBtMode, spUnlockSound, spLockSound;
+    private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
+    private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec;
+    private TextView tvBtRssiValue, tvBtLockRssiValue;
+    private SeekBar sbBtRssi, sbBtLockRssi;
     private TextView tvUnlockSound, tvLockSound;
     private boolean soundSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected 回调
     private final Handler ui = new Handler(Looper.getMainLooper());
-
-    /** 权限未授予时把开关回弹到 false，避免 setChecked(false) 递归触发监听器误停服务 */
-    private boolean suppressBtToggle = false;
 
     private BluetoothLeScanner pickScanner;
     private final ScanCallback pickCb = new ScanCallback() {
@@ -170,7 +167,6 @@ public class MainActivity extends Activity {
         btnRefresh = findViewById(R.id.btn_refresh);
         btnLogout = findViewById(R.id.btn_logout);
         btnRootImport = findViewById(R.id.btn_root_import);
-        cbBtEnable = findViewById(R.id.cb_bt_enable);
         cbWearEnable = findViewById(R.id.cb_wear_enable);
         btnPickBt = findViewById(R.id.btn_pick_bt);
         btnAccessibility = findViewById(R.id.btn_accessibility);
@@ -246,117 +242,8 @@ public class MainActivity extends Activity {
             logMsg("已清除凭证");
         });
 
-        // BLE 扫描自动控车设置
-        etBtAway = findViewById(R.id.et_bt_away);
-        etBtAway.setText(String.valueOf(Prefs.btAwaySec(this)));
-        etBtAway.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) {
-                // v1.9.5：只在输入值已落在合法范围时才落盘。原实现每次击键都解析+clamp，
-                // 输入 "9" 的瞬间会被 clamp 成下限 10 落盘，阈值随击键跳变。
-                // 超范围/中间态一律不写，保留旧值，输完合法值再生效。
-                try {
-                    int v = Integer.parseInt(s.toString().trim());
-                    if (v >= 10 && v <= 600) Prefs.setBtAwaySec(MainActivity.this, v);
-                } catch (NumberFormatException ignored) { }
-            }
-        });
-
-        // BLE 解锁信号阈值：RSSI >= 该值才算「靠近」（越接近0越强），实时生效无需重启服务
-        etBtRssi = findViewById(R.id.et_bt_rssi);
-        etBtRssi.setText(String.valueOf(Prefs.btRssiThreshold(this)));
-        etBtRssi.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) {
-                if (updatingThresholdUi) return; // v1.9.23：程序化回写不触发另一路解析
-                // v1.9.5：同离开秒数——只在合法范围 -100~-30 内才落盘。
-                // 输入 "-7" 的瞬间不再被 clamp 成 -30（极近）落盘，避免阈值随击键跳变、
-                // 中间态误触发 BLE 靠近判定。非法/中间态保留旧值。
-                try {
-                    int v = Integer.parseInt(s.toString().trim());
-                    if (v >= -100 && v <= -30) {
-                        Prefs.setBtRssiThreshold(MainActivity.this, v);
-                        // v1.9.23：解锁阈值调低会连带钳低下锁阈值，同步刷新上锁输入框，
-                        // 避免「输入框显示旧值 / 实际已钳制」的不一致。
-                        refreshLockRssiInput();
-                    }
-                } catch (NumberFormatException ignored) { }
-            }
-        });
-
-        // v1.9.22：上锁信号阈值——与上锁判定独立，默认值 -78（比解锁阈值低 8dB 形成滞回）。
-        // 实时生效；只接受 -100~-30 的合法值，中间态不落盘。
-        etBtLockRssi = findViewById(R.id.et_bt_lock_rssi);
-        etBtLockRssi.setText(String.valueOf(Prefs.btLockRssiThreshold(this)));
-        etBtLockRssi.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) {
-                if (updatingThresholdUi) return;
-                try {
-                    int v = Integer.parseInt(s.toString().trim());
-                    if (v >= -100 && v <= -30) {
-                        Prefs.setBtLockRssiThreshold(MainActivity.this, v);
-                        // 写回生效值（可能已被解锁阈值钳制），让输入框显示与判定一致
-                        int effective = Prefs.btLockRssiThreshold(MainActivity.this);
-                        if (effective != v) {
-                            updatingThresholdUi = true;
-                            etBtLockRssi.setText(String.valueOf(effective));
-                            etBtLockRssi.setSelection(etBtLockRssi.getText().length());
-                            updatingThresholdUi = false;
-                        }
-                    }
-                } catch (NumberFormatException ignored) { }
-            }
-        });
-
-        cbBtEnable.setChecked(Prefs.btEnabled(this));
-        refreshBtDeviceText();
-        cbBtEnable.setOnCheckedChangeListener((v, checked) -> {
-            if (suppressBtToggle) return; // 权限回弹造成的伪事件，不处理
-            if (checked && !hasBtPermission()) {
-                requestBtPermission();
-                // 只回弹 UI 开关，不动 Prefs、不停正在运行的服务：
-                // setChecked(false) 会再进本监听器，用标志位屏蔽那次伪事件。
-                suppressBtToggle = true;
-                cbBtEnable.setChecked(false);
-                suppressBtToggle = false;
-                return;
-            }
-            if (checked && (Prefs.btMac(this) == null || Prefs.btMac(this).isEmpty())) {
-                // v1.9.23：与权限回弹一致，用标志位屏蔽 setChecked(false) 触发的伪事件，
-                // 否则会递归进入监听器误停服务、误记「已关闭」日志（用户本意是开启）。
-                suppressBtToggle = true;
-                cbBtEnable.setChecked(false);
-                suppressBtToggle = false;
-                logMsg("请先扫描并选择一个 BLE 设备");
-                return;
-            }
-            Prefs.setBtEnabled(this, checked); // checked=true → 方案锁定为 BLE（autoMode=1）
-            if (checked) {
-                // 方案单选：切到 BLE 即停 GATT 判定，两处 GATT UI 同步关闭。
-                // 不读 Prefs.gattEnabled 判断——真相源已切到 BLE，它必然为 false。
-                syncGattSwitches(false);
-                stopGattService();
-                Prefs.setBleUnlockLatched(this, false); // 用户主动切换方案：重置 BLE 闩锁
-                startBleScanService();
-                logMsg("已切到 BLE 扫描方案（GATT 连接判定已关闭）");
-            } else {
-                stopBleScanService();
-                logMsg("BLE 自动控车已关闭");
-            }
-        });
-        btnPickBt.setOnClickListener(v -> {
-            if (!hasBtPermission()) { requestBtPermission(); return; }
-            startBleDevicePicker();
-        });
-        // 若开关此前已打开（例如开机恢复），进入界面时确保服务在运行
-        if (Prefs.btEnabled(this) && hasBtPermission()
-                && Prefs.btMac(this) != null && !Prefs.btMac(this).isEmpty()) {
-            startBleScanService();
-        }
+        // BLE / GATT 合并为一个二级页，方案用下拉切换，阈值全部改为拖动
+        setupBluetoothAuto();
 
         // v1.9.25：手环遥控开关。默认关，需用户主动开；开启即常驻监听手环指令。
         cbWearEnable.setChecked(Prefs.wearEnabled(this));
@@ -374,48 +261,163 @@ public class MainActivity extends Activity {
         if (Prefs.wearEnabled(this)) startWearRelayService();
 
         setupSound();
-        setupGatt();
         setupNavigation();
     }
 
-    /* ==================== v1.9.52：GATT 连接判定设置 ==================== */
+    /* ==================== 蓝牙自动控车：BLE / GATT 合并设置 ==================== */
 
-    private void setupGatt() {
-        cbGattEnable = findViewById(R.id.cb_gatt_enable);
-        cbGattEnableBle = findViewById(R.id.cb_gatt_enable_ble);
-        tvGattDevice = findViewById(R.id.tv_gatt_device);
+    private void setupBluetoothAuto() {
+        spBtMode = findViewById(R.id.sp_bt_mode);
+        ArrayAdapter<String> modeAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"关闭自动控车", "BLE 扫描方案", "GATT 连接方案"});
+        modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spBtMode.setAdapter(modeAdapter);
+
+        tvBtRssiValue = findViewById(R.id.tv_bt_rssi_value);
+        tvBtLockRssiValue = findViewById(R.id.tv_bt_lock_rssi_value);
+        sbBtRssi = findViewById(R.id.sb_bt_rssi);
+        sbBtLockRssi = findViewById(R.id.sb_bt_lock_rssi);
+        setupBtRssiSliders();
+
         tvGattConnectSec = findViewById(R.id.tv_gatt_connect_sec);
         tvGattDisconnectSec = findViewById(R.id.tv_gatt_disconnect_sec);
         tvGattIntervalSec = findViewById(R.id.tv_gatt_interval_sec);
-
-        refreshGattDeviceText();
-        refreshGattSwitches();
         setupGattSlider(R.id.sb_gatt_connect, R.id.tv_gatt_connect_sec,
                 Prefs.gattConnectSec(this), 1, 30, "秒", v -> {
                     Prefs.setGattConnectSec(this, v);
-                    ((TextView) findViewById(R.id.tv_gatt_connect_sec)).setText(v + " 秒");
+                    tvGattConnectSec.setText(v + " 秒");
                 });
         setupGattSlider(R.id.sb_gatt_disconnect, R.id.tv_gatt_disconnect_sec,
                 Prefs.gattDisconnectSec(this), 1, 60, "秒", v -> {
                     Prefs.setGattDisconnectSec(this, v);
-                    ((TextView) findViewById(R.id.tv_gatt_disconnect_sec)).setText(v + " 秒");
+                    tvGattDisconnectSec.setText(v + " 秒");
                 });
         setupGattSlider(R.id.sb_gatt_interval, R.id.tv_gatt_interval_sec,
                 Prefs.gattIntervalSec(this), 10, 300, "秒", v -> {
                     Prefs.setGattIntervalSec(this, v);
-                    ((TextView) findViewById(R.id.tv_gatt_interval_sec)).setText(v + " 秒");
+                    tvGattIntervalSec.setText(v + " 秒");
                 });
 
-        cbGattEnable.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
-        cbGattEnableBle.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
+        refreshBtDeviceText();
+        btnPickBt.setOnClickListener(v -> {
+            if (!hasBtPermission()) { requestBtPermission(); return; }
+            startBleDevicePicker();
+        });
 
-        // 进入界面时确保 GATT 方案服务在运行（与 BLE 方案第 359 行补启对称）。
-        // 开机由 BleBootReceiver 启动，这里补的是「服务被系统回收后用户打开 App」的场景。
-        if (Prefs.gattEnabled(this) && hasBtPermission()
-                && Prefs.btMac(this) != null && !Prefs.btMac(this).isEmpty()) {
-            startGattService();
+        int mode = Prefs.autoMode(this);
+        btModeSpinnerInit = true;
+        spBtMode.setSelection(mode == 1 ? 1 : (mode == 2 ? 2 : 0), false);
+        btModeSpinnerInit = false;
+        updateBtModeSections(mode);
+        spBtMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                applyBtMode(pos == 1 ? 1 : (pos == 2 ? 2 : 0));
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        // 服务被系统回收后重新进入界面：按已保存方案补启一次
+        String mac = Prefs.btMac(this);
+        if (mode != 0 && hasBtPermission() && mac != null && !mac.isEmpty()) {
+            if (mode == 1) startBleScanService(); else startGattService();
         }
     }
+
+    /** 下拉切换方案：0=关闭 1=BLE 2=GATT，两套服务互斥 */
+    private void applyBtMode(int mode) {
+        if (btModeSpinnerInit) return;
+        if (mode != 0) {
+            if (!hasBtPermission()) {
+                requestBtPermission();
+                rollbackBtModeSpinner();
+                return;
+            }
+            String mac = Prefs.btMac(this);
+            if (mac == null || mac.isEmpty()) {
+                rollbackBtModeSpinner();
+                logMsg("请先选择蓝牙设备");
+                return;
+            }
+        }
+        int old = Prefs.autoMode(this);
+        if (old == mode) { updateBtModeSections(mode); return; }
+
+        Prefs.setAutoMode(this, mode);
+        if (mode == 1) {
+            stopGattService();
+            Prefs.setBleUnlockLatched(this, false);
+            startBleScanService();
+            logMsg("已切到 BLE 扫描方案（GATT 连接判定已关闭）");
+        } else if (mode == 2) {
+            stopBleScanService();
+            Prefs.setGattUnlockLatched(this, false);
+            startGattService();
+            logMsg("已切到 GATT 连接判定方案（BLE 扫描已关闭）");
+        } else {
+            stopBleScanService();
+            stopGattService();
+            logMsg("自动控车已关闭");
+        }
+        updateBtModeSections(mode);
+    }
+
+    private void rollbackBtModeSpinner() {
+        btModeSpinnerInit = true;
+        int m = Prefs.autoMode(this);
+        spBtMode.setSelection(m == 1 ? 1 : (m == 2 ? 2 : 0), false);
+        btModeSpinnerInit = false;
+        updateBtModeSections(m);
+    }
+
+    /** 选中哪套方案就只显示哪套的阈值选项 */
+    private void updateBtModeSections(int mode) {
+        findViewById(R.id.section_ble).setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.section_gatt).setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.tv_bt_mode_hint).setVisibility(mode == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void setupBtRssiSliders() {
+        setupRssiSlider(sbBtRssi, tvBtRssiValue, Prefs.btRssiThreshold(this), v -> {
+            Prefs.setBtRssiThreshold(this, v);
+            refreshBtLockSlider(); // 解锁阈值下移会钳低下锁阈值，滑块同步到生效值
+            logMsg("BLE 阈值已更新：解锁 " + v + " dBm");
+        });
+        setupRssiSlider(sbBtLockRssi, tvBtLockRssiValue, Prefs.btLockRssiThreshold(this), v -> {
+            Prefs.setBtLockRssiThreshold(this, v);
+            refreshBtLockSlider(); // 回读钳制后的生效值，避免显示与判定不一致
+            logMsg("BLE 阈值已更新：上锁 " + Prefs.btLockRssiThreshold(this) + " dBm");
+        });
+    }
+
+    /** RSSI 固定 -100 ~ -30 dBm，progress = dbm + 100 */
+    private void setupRssiSlider(SeekBar sb, TextView tv, int current, RssiSeekCb cb) {
+        int v = Math.max(-100, Math.min(-30, current));
+        sb.setMax(70);
+        sb.setProgress(v + 100);
+        tv.setText(v + " dBm");
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                tv.setText((progress - 100) + " dBm");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int dbm = s.getProgress() - 100;
+                tv.setText(dbm + " dBm");
+                cb.onValue(dbm);
+            }
+        });
+    }
+
+    private void refreshBtLockSlider() {
+        if (sbBtLockRssi == null) return;
+        int v = Prefs.btLockRssiThreshold(this);
+        sbBtLockRssi.setProgress(v + 100);
+        tvBtLockRssiValue.setText(v + " dBm");
+    }
+
+    private interface RssiSeekCb { void onValue(int dbm); }
 
     /** SeekBar progress = 值 - min，读取/展示统一换算 */
     private void setupGattSlider(int sbId, int tvId, int current, int min, int max,
@@ -441,62 +443,6 @@ public class MainActivity extends Activity {
     }
 
     private interface GattSeekCb { void onValue(int v); }
-
-    /** GATT 开关变更（两处入口共用）：开→关 BLE 扫描；关→停 GATT 服务 */
-    private void onGattSwitchChanged(boolean checked) {
-        if (suppressGattToggle) return;
-        if (checked && !hasBtPermission()) {
-            requestBtPermission();
-            suppressGattToggle = true;
-            cbGattEnable.setChecked(false);
-            cbGattEnableBle.setChecked(false);
-            suppressGattToggle = false;
-            return;
-        }
-        String mac = Prefs.btMac(this);
-        if (checked && (mac == null || mac.isEmpty())) {
-            suppressGattToggle = true;
-            cbGattEnable.setChecked(false);
-            cbGattEnableBle.setChecked(false);
-            suppressGattToggle = false;
-            logMsg("请先到 BLE 页扫描并选择一个蓝牙设备");
-            return;
-        }
-        Prefs.setGattEnabled(this, checked); // checked=true → 方案锁定为 GATT（autoMode=2）
-        syncGattSwitches(checked);
-        if (checked) {
-            // 方案单选：切到 GATT 即停 BLE 扫描，BLE UI 同步关闭。
-            suppressBtToggle = true;
-            cbBtEnable.setChecked(false);
-            suppressBtToggle = false;
-            stopBleScanService();
-            Prefs.setGattUnlockLatched(this, false); // 重置 GATT 自己的闩锁（不再碰 BLE 闩锁）
-            startGattService();
-            logMsg("已切到 GATT 连接判定方案（BLE 扫描已关闭）");
-        } else {
-            stopGattService();
-            logMsg("GATT 连接判定已关闭");
-        }
-    }
-
-    private void syncGattSwitches(boolean checked) {
-        suppressGattToggle = true;
-        cbGattEnable.setChecked(checked);
-        cbGattEnableBle.setChecked(checked);
-        suppressGattToggle = false;
-    }
-
-    private void refreshGattSwitches() {
-        syncGattSwitches(Prefs.gattEnabled(this));
-    }
-
-    private void refreshGattDeviceText() {
-        String name = Prefs.btName(this);
-        String mac = Prefs.btMac(this);
-        tvGattDevice.setText("当前设备：" + (name == null || name.isEmpty()
-                ? (mac == null || mac.isEmpty() ? "未选择（请在 BLE 页扫描选择）" : mac)
-                : name + " (" + mac + ")"));
-    }
 
     private void startGattService() {
         try {
@@ -527,15 +473,15 @@ public class MainActivity extends Activity {
         navBar = findViewById(R.id.nav_bar);
         navPageIds = new int[]{
                 R.id.page_appearance, R.id.page_account, R.id.page_ble,
-                R.id.page_wear, R.id.page_gatt, R.id.page_sound, R.id.page_advanced
+                R.id.page_wear, R.id.page_sound, R.id.page_advanced
         };
         int[] entryIds = {
                 R.id.btn_go_appearance, R.id.btn_go_account, R.id.btn_go_ble,
-                R.id.btn_go_wear, R.id.btn_go_gatt, R.id.btn_go_sound, R.id.btn_go_advanced
+                R.id.btn_go_wear, R.id.btn_go_sound, R.id.btn_go_advanced
         };
         String[] titles = {
-                "桌面组件外观", "账号与凭证", "BLE 自动控车",
-                "手环遥控", "GATT 连接判定", "提示音", "保活与日志"
+                "桌面组件外观", "账号与凭证", "蓝牙自动控车",
+                "手环遥控", "提示音", "保活与日志"
         };
         for (int i = 0; i < entryIds.length; i++) {
             final int idx = i;
@@ -851,18 +797,6 @@ public class MainActivity extends Activity {
         CtrlLog.i(TAG, "【低电压】警示窗已显示：" + String.format("%.1f", voltage) + "V");
     }
 
-    /** v1.9.23：解锁阈值变化后，同步刷新上锁输入框为钳制后的生效值。 */
-    private void refreshLockRssiInput() {
-        if (etBtLockRssi == null) return;
-        String effective = String.valueOf(Prefs.btLockRssiThreshold(this));
-        if (!effective.equals(etBtLockRssi.getText().toString())) {
-            updatingThresholdUi = true;
-            etBtLockRssi.setText(effective);
-            etBtLockRssi.setSelection(etBtLockRssi.getText().length());
-            updatingThresholdUi = false;
-        }
-    }
-
     private void refreshBtDeviceText() {
         String name = Prefs.btName(this);
         String mac = Prefs.btMac(this);
@@ -915,7 +849,7 @@ public class MainActivity extends Activity {
 
         picked.clear();
         pickDialog = new ProgressDialog(this);
-        pickDialog.setTitle("扫描 BLE 设备");
+        pickDialog.setTitle("扫描蓝牙设备");
         pickDialog.setMessage("正在扫描周边设备，约 12 秒…");
         pickDialog.setCancelable(false);
         pickDialog.show();
@@ -942,7 +876,7 @@ public class MainActivity extends Activity {
                 labels.add(name + "  [" + d.rssi + " dBm]\n" + d.mac);
             }
             // 即使一个都没扫到也弹窗，让用户在下方手动输入（不再直接 return）
-            if (labels.isEmpty()) logMsg("附近没扫到 BLE 设备，可在下方手动输入 MAC");
+            if (labels.isEmpty()) logMsg("附近没扫到蓝牙设备，可在下方手动输入 MAC");
 
             View pickView = LayoutInflater.from(MainActivity.this)
                     .inflate(R.layout.dialog_pick_device, null);
@@ -953,7 +887,7 @@ public class MainActivity extends Activity {
                     android.R.layout.simple_list_item_1, labels));
 
             final AlertDialog dlg = new AlertDialog.Builder(MainActivity.this)
-                    .setTitle("选择触发设备（BLE 扫描，无需连接）")
+                    .setTitle("选择蓝牙设备")
                     .setView(pickView)
                     .setPositiveButton("使用输入", null) // 先占位，下方 OnShowListener 拦截并校验
                     .setNegativeButton("取消", null)
@@ -988,8 +922,7 @@ public class MainActivity extends Activity {
     private void applyPickedDevice(String mac, String name) {
         Prefs.saveBtDevice(this, mac, name == null ? "" : name);
         refreshBtDeviceText();
-        if (tvGattDevice != null) refreshGattDeviceText();
-        logMsg("已选择：" + (name == null || name.isEmpty() ? mac : name));
+        logMsg("已选择蓝牙设备：" + (name == null || name.isEmpty() ? mac : name));
         if (Prefs.btEnabled(this)) {
             Prefs.setBleUnlockLatched(this, false);
             stopBleScanService();
@@ -1084,11 +1017,11 @@ public class MainActivity extends Activity {
         if (coreDenied) {
             // 只提示，不 setChecked(false)、不改 Prefs：
             // 用户此前已开启的自动控车服务必须保持原状。
-            logMsg("蓝牙/定位权限未完整授予（扫描、连接需同时允许），BLE 自动控车不可用");
+            logMsg("蓝牙/定位权限未完整授予（扫描、连接需同时允许），蓝牙自动控车不可用");
         } else {
             logMsg(notifDenied
                     ? "蓝牙权限已授予；通知被拒，状态栏不显示扫描状态"
-                    : "权限已授予，可扫描 BLE 设备");
+                    : "权限已授予，可扫描蓝牙设备");
         }
     }
 
