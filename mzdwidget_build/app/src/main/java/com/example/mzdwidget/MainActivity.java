@@ -39,7 +39,6 @@ import android.widget.TextView;
 import android.net.Uri;
 import android.graphics.Typeface;
 import android.view.ViewGroup;
-import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.Collections;

@@ -112,6 +112,12 @@ public class GattConnectService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (stopped) return;
+            // 每次 tick 复核方案与权限：用户在 App 内切到 BLE/关闭方案后，
+            // 即便 ACTION_STOP 因进程/广播延迟未送达，也能自停，杜绝僵尸服务。
+            if (shouldStop()) {
+                stopByPolicy("tick 复核：方案已非 GATT 或权限缺失");
+                return;
+            }
             try {
                 long now = android.os.SystemClock.elapsedRealtime();
                 String mac = Prefs.btMac(getApplicationContext());
@@ -191,36 +197,70 @@ public class GattConnectService extends Service {
         }
     }
 
+    /** API31+ 蓝牙权限自检（与 BleScanService.hasPermission 同款，缺 CONNECT 即视为不可用） */
+    private boolean hasPermission() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return android.content.pm.PackageManager.PERMISSION_GRANTED
+                    == checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT);
+        }
+        return true;
+    }
+
+    /** 方案或权限已变（用户切到 BLE/关闭、撤销蓝牙权限）：停服，杜绝僵尸服务继续下发指令 */
+    private boolean shouldStop() {
+        return Prefs.autoMode(this) != 2 || !hasPermission();
+    }
+
+    private void stopByPolicy(String reason) {
+        Log.i(TAG, "【GATT】" + reason + "，自停");
+        stopped = true;
+        main.removeCallbacksAndMessages(null);
+        if (gatt != null) {
+            try { gatt.close(); } catch (Exception ignored) { }
+            gatt = null;
+        }
+        stopForeground(true);
+        stopSelf();
+    }
+
     /** 靠近判定：GATT 独立安全阀门，后台线程执行（实时查车况是网络请求，禁止主线程） */
     private void triggerPresent() {
-        new Thread(() -> CarActions.onGattPresent(getApplicationContext(), (ok, msg) -> {
-            main.post(() -> {
-                CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
-                note = "靠近判定：" + msg;
-                // ok=false = 车况查询失败/状态未知待重试：复位，让下次稳定判定能再触发
-                // （与 BleScanService 的复位 present 语义一致，否则 presentFired 卡死永不重试）
-                if (!ok) {
-                    // 只复位 fired 允许下次判定；lastActionAt 保持触发时写入的值，
-                    // 使失败重试也遵守用户设定的强制间隔，避免每秒空转。
-                    presentFired = false;
-                }
-                refreshNotification();
+        new Thread(() -> {
+            if (stopped) return; // 线程调度期间用户可能已切方案/停服
+            CarActions.onGattPresent(getApplicationContext(), (ok, msg) -> {
+                main.post(() -> {
+                    if (stopped) return; // 网络等待期间可能已停服，回调不得再改状态或下发
+                    CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+                    note = "靠近判定：" + msg;
+                    // ok=false = 车况查询失败/状态未知待重试：复位，让下次稳定判定能再触发
+                    // （与 BleScanService 的复位 present 语义一致，否则 presentFired 卡死永不重试）
+                    if (!ok) {
+                        // 只复位 fired 允许下次判定；lastActionAt 保持触发时写入的值，
+                        // 使失败重试也遵守用户设定的强制间隔，避免每秒空转。
+                        presentFired = false;
+                    }
+                    refreshNotification();
+                });
             });
-        }), "mzd-gatt-present").start();
+        }, "mzd-gatt-present").start();
     }
 
     /** 离开判定：GATT 独立安全阀门，后台线程执行 */
     private void triggerAbsent() {
-        new Thread(() -> CarActions.onGattAbsent(getApplicationContext(), (ok, msg) -> {
-            main.post(() -> {
-                CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
-                note = "离开判定：" + msg;
-                if (!ok) {
-                    absentFired = false; // 同上：保留强制间隔，仅允许下次重新判定
-                }
-                refreshNotification();
+        new Thread(() -> {
+            if (stopped) return;
+            CarActions.onGattAbsent(getApplicationContext(), (ok, msg) -> {
+                main.post(() -> {
+                    if (stopped) return;
+                    CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+                    note = "离开判定：" + msg;
+                    if (!ok) {
+                        absentFired = false; // 同上：保留强制间隔，仅允许下次重新判定
+                    }
+                    refreshNotification();
+                });
             });
-        }), "mzd-gatt-absent").start();
+        }, "mzd-gatt-absent").start();
     }
 
     @Override
@@ -237,6 +277,7 @@ public class GattConnectService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             Log.i(TAG, "【GATT】收到停止指令");
+            stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -244,17 +285,22 @@ public class GattConnectService extends Service {
         try { startForeground(NOTIF_ID, buildNotification()); }
         catch (Exception e) { Log.w(TAG, "【GATT】前台启动失败：" + e.getMessage()); }
 
-        if (stopped) {
-            // 从停止状态恢复：重新初始化
-            stopped = false;
-            stateSinceAt = android.os.SystemClock.elapsedRealtime();
-            everConnected = false;
-            presentFired = false;
-            absentFired = false;
-            lastActionAt = 0L;
-            lastConnectAt = 0L;
+        // 唯一真相源自检：用户已切到 BLE / 关闭方案 / 撤销蓝牙权限时立即自停。
+        // START_STICKY 重建时 intent 为 null 也会走这里，防止切方案后成僵尸服务继续发指令。
+        if (shouldStop()) {
+            stopByPolicy("当前方案非 GATT 或蓝牙权限缺失");
+            return START_NOT_STICKY;
         }
-        main.removeCallbacks(tick);
+
+        // 新实例 onCreate 已初始化；此处重置状态仅用于服务被复用重新 START 的情况
+        stopped = false;
+        stateSinceAt = android.os.SystemClock.elapsedRealtime();
+        everConnected = false;
+        presentFired = false;
+        absentFired = false;
+        lastActionAt = 0L;
+        lastConnectAt = 0L;
+        main.removeCallbacksAndMessages(null);
         main.post(tick);
         Log.i(TAG, "【GATT】服务启动");
         return START_STICKY;
@@ -263,12 +309,13 @@ public class GattConnectService extends Service {
     @Override
     public void onDestroy() {
         stopped = true;
-        main.removeCallbacks(tick);
+        main.removeCallbacksAndMessages(null);
         if (gatt != null) {
             try { gatt.close(); } catch (Exception ignored) { }
             gatt = null;
         }
         connected = false;
+        try { stopForeground(true); } catch (Exception ignored) { }
         super.onDestroy();
     }
 

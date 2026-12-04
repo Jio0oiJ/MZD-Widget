@@ -1,7 +1,6 @@
 package com.example.mzdwidget;
 
 import android.content.Context;
-import android.util.Log;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
