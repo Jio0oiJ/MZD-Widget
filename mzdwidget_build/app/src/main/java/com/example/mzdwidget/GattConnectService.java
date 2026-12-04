@@ -19,23 +19,27 @@ import android.os.Looper;
 import android.util.Log;
 
 /**
- * v1.9.52：GATT 连接判定自动控车（前台服务，主动连接指定 BLE 设备）。
+ * GATT 连接判定自动控车（前台服务，主动连接指定 BLE 设备）。
  *
- * 与 BleScanService（只扫广播、不连接）互斥：GATT 连上设备后外设通常停止广播，
- * 两套判定同时开会互相干扰，故启用 GATT 时必须关闭 BLE 扫描（由 MainActivity 保证）。
+ * v1.9.53 起与 BLE 方案是「逻辑对称、状态完全隔离」的两套体系：
+ *  - 本服务只调 CarActions.onGattPresent/onGattAbsent 这一套 GATT 专属安全阀门，
+ *    闩锁用 Prefs.gattUnlockLatched，与 BLE 的 bleUnlockLatched 物理隔离，互不污染；
+ *  - 方案层（用户勾选哪套）由 Prefs.autoMode 唯一决定、开机只读它；本服务本身
+ *    不关心 BLE 扫描是否开启，两套的启停由 MainActivity/BleBootReceiver 依方案决定。
  *
  * 判定逻辑：
  *   - 连上目标设备（STATE_CONNECTED）并稳定保持 N 秒（默认 3）→ 判「靠近」→
- *     调 CarActions.onBlePresent（内部实时查车况、行驶中跳过、解锁闩锁）。
+ *     CarActions.onGattPresent（实时查车况、行驶中跳过、GATT 独立闩锁）。
  *   - 断开（STATE_DISCONNECTED）并稳定保持 M 秒（默认 5）→ 判「离开」→
- *     调 CarActions.onBleAbsent（内部实时查车况、绝不盲锁）。
+ *     CarActions.onGattAbsent（实时查车况、绝不盲锁）。
  *   - 任意两次判定动作之间强制最小间隔（默认 60 秒），防抖动/反复下发指令。
  *   - 冷启动/重连时的首次断开不触发上锁（须先连上过一次）；断开到重新连上的
  *     中间态只更新状态，不误判。
  *
- * 安全：所有动作都经 CarActions.onBlePresent/onBleAbsent——操作前实时查车况
- * （CarStateCache.refreshAndWait，绝不用旧缓存）、行驶中(engine started)一律跳过、
- * 车况不可用一律保守跳过。本服务只做「连接稳定时长 + 间隔闸门」，不做任何裸指令。
+ * 安全：所有动作经 GATT 专属阀门——操作前实时查车况（CarStateCache.refreshAndWait，
+ * 绝不用旧缓存）、行驶中(engine started)一律跳过、车况不可用一律保守跳过；
+ * 判定在后台线程执行（实时查车况是网络请求），回调回主线程更新状态与通知。
+ * 本服务只做「连接稳定时长 + 间隔闸门」，不做任何裸指令。
  */
 public class GattConnectService extends Service {
 
@@ -187,20 +191,36 @@ public class GattConnectService extends Service {
         }
     }
 
-    /** 靠近判定：复用 BLE 靠近逻辑（实时查车况、行驶中跳过、解锁闩锁） */
+    /** 靠近判定：GATT 独立安全阀门，后台线程执行（实时查车况是网络请求，禁止主线程） */
     private void triggerPresent() {
-        CarActions.onBlePresent(getApplicationContext(), (ok, msg) -> {
-            CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
-            note = "靠近判定：" + msg;
-        });
+        new Thread(() -> CarActions.onGattPresent(getApplicationContext(), (ok, msg) -> {
+            main.post(() -> {
+                CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+                note = "靠近判定：" + msg;
+                // ok=false = 车况查询失败/状态未知待重试：复位，让下次稳定判定能再触发
+                // （与 BleScanService 的复位 present 语义一致，否则 presentFired 卡死永不重试）
+                if (!ok) {
+                    // 只复位 fired 允许下次判定；lastActionAt 保持触发时写入的值，
+                    // 使失败重试也遵守用户设定的强制间隔，避免每秒空转。
+                    presentFired = false;
+                }
+                refreshNotification();
+            });
+        }), "mzd-gatt-present").start();
     }
 
-    /** 离开判定：复用 BLE 离开逻辑（实时查车况、绝不盲锁） */
+    /** 离开判定：GATT 独立安全阀门，后台线程执行 */
     private void triggerAbsent() {
-        CarActions.onBleAbsent(getApplicationContext(), (ok, msg) -> {
-            CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
-            note = "离开判定：" + msg;
-        });
+        new Thread(() -> CarActions.onGattAbsent(getApplicationContext(), (ok, msg) -> {
+            main.post(() -> {
+                CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+                note = "离开判定：" + msg;
+                if (!ok) {
+                    absentFired = false; // 同上：保留强制间隔，仅允许下次重新判定
+                }
+                refreshNotification();
+            });
+        }), "mzd-gatt-absent").start();
     }
 
     @Override

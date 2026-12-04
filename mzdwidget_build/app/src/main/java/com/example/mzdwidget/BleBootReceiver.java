@@ -17,34 +17,21 @@ public class BleBootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
 
         Context app = context.getApplicationContext();
-        // v1.9.25：BLE 与手环两个开关互相独立，各自按自身开关恢复，不能因一个关就 return 掉另一个。
-        if (Prefs.btEnabled(app)) {
-            String mac = Prefs.btMac(app);
-            if (mac != null && !mac.isEmpty()) {
-                try {
-                    Intent i = new Intent(app, BleScanService.class);
-                    i.setAction(BleScanService.ACTION_START);
-                    if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
-                    else app.startService(i);
-                } catch (Exception ignored) { }
-            }
-        }
 
-        // v1.9.52：GATT 连接判定，按自身开关恢复（与 BLE 扫描互斥，两者不会同时为开）
-        // 保险：若历史残留导致两者同开，以 GATT 优先，关掉 BLE 扫描开关
-        if (Prefs.gattEnabled(app) && Prefs.btEnabled(app)) {
-            Prefs.setBtEnabled(app, false);
-        }
-        if (Prefs.gattEnabled(app)) {
-            String mac = Prefs.btMac(app);
-            if (mac != null && !mac.isEmpty()) {
-                try {
-                    Intent gi = new Intent(app, GattConnectService.class);
-                    gi.setAction(GattConnectService.ACTION_START);
-                    if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(gi);
-                    else app.startService(gi);
-                } catch (Exception ignored) { }
-            }
+        // v1.9.53：自动控车方案只读用户勾选保存的 autoMode，开机用那一套，无任何隐式优先级。
+        // 1=BLE 扫描 / 2=GATT 连接 / 0=未启用。两套方案互斥，绝不同时启动。
+        int mode = Prefs.autoMode(app);
+        String mac = Prefs.btMac(app);
+        boolean hasDevice = mac != null && !mac.isEmpty();
+        if (hasDevice && (mode == 1 || mode == 2)) {
+            try {
+                Intent i = mode == 1
+                        ? new Intent(app, BleScanService.class)
+                        : new Intent(app, GattConnectService.class);
+                i.setAction(mode == 1 ? BleScanService.ACTION_START : GattConnectService.ACTION_START);
+                if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
+                else app.startService(i);
+            } catch (Exception ignored) { }
         }
 
         // v1.9.25：手环遥控开关独立，开机按自身开关恢复

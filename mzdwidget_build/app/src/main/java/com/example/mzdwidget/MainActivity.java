@@ -335,21 +335,19 @@ public class MainActivity extends Activity {
                 logMsg("请先扫描并选择一个 BLE 设备");
                 return;
             }
-            Prefs.setBtEnabled(this, checked);
+            Prefs.setBtEnabled(this, checked); // checked=true → 方案锁定为 BLE（autoMode=1）
             if (checked) {
-                // v1.9.52 互斥：开 BLE 扫描则关闭 GATT 判定
-                if (Prefs.gattEnabled(this)) {
-                    Prefs.setGattEnabled(this, false);
-                    syncGattSwitches(false);
-                    stopGattService();
-                    logMsg("已关闭 GATT 连接判定（与 BLE 扫描互斥）");
-                }
-                Prefs.setBleUnlockLatched(this, false); // 用户主动开启：重置解锁闩锁
+                // 方案单选：切到 BLE 即停 GATT 判定，两处 GATT UI 同步关闭。
+                // 不读 Prefs.gattEnabled 判断——真相源已切到 BLE，它必然为 false。
+                syncGattSwitches(false);
+                stopGattService();
+                Prefs.setBleUnlockLatched(this, false); // 用户主动切换方案：重置 BLE 闩锁
                 startBleScanService();
+                logMsg("已切到 BLE 扫描方案（GATT 连接判定已关闭）");
             } else {
                 stopBleScanService();
+                logMsg("BLE 自动控车已关闭");
             }
-            logMsg(checked ? "BLE 自动控车已开启（无需连接）" : "BLE 自动控车已关闭");
         });
         btnPickBt.setOnClickListener(v -> {
             if (!hasBtPermission()) { requestBtPermission(); return; }
@@ -411,6 +409,13 @@ public class MainActivity extends Activity {
 
         cbGattEnable.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
         cbGattEnableBle.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
+
+        // 进入界面时确保 GATT 方案服务在运行（与 BLE 方案第 359 行补启对称）。
+        // 开机由 BleBootReceiver 启动，这里补的是「服务被系统回收后用户打开 App」的场景。
+        if (Prefs.gattEnabled(this) && hasBtPermission()
+                && Prefs.btMac(this) != null && !Prefs.btMac(this).isEmpty()) {
+            startGattService();
+        }
     }
 
     /** SeekBar progress = 值 - min，读取/展示统一换算 */
@@ -458,21 +463,17 @@ public class MainActivity extends Activity {
             logMsg("请先到 BLE 页扫描并选择一个蓝牙设备");
             return;
         }
-        Prefs.setGattEnabled(this, checked);
+        Prefs.setGattEnabled(this, checked); // checked=true → 方案锁定为 GATT（autoMode=2）
         syncGattSwitches(checked);
         if (checked) {
-            // 互斥：关闭 BLE 扫描
-            if (Prefs.btEnabled(this)) {
-                suppressBtToggle = true;
-                cbBtEnable.setChecked(false);
-                suppressBtToggle = false;
-                Prefs.setBtEnabled(this, false);
-                stopBleScanService();
-                logMsg("已关闭 BLE 扫描（GATT 与 BLE 扫描互斥）");
-            }
-            Prefs.setBleUnlockLatched(this, false);
+            // 方案单选：切到 GATT 即停 BLE 扫描，BLE UI 同步关闭。
+            suppressBtToggle = true;
+            cbBtEnable.setChecked(false);
+            suppressBtToggle = false;
+            stopBleScanService();
+            Prefs.setGattUnlockLatched(this, false); // 重置 GATT 自己的闩锁（不再碰 BLE 闩锁）
             startGattService();
-            logMsg("GATT 连接判定已开启（连接后实时查车况、行驶中不操作）");
+            logMsg("已切到 GATT 连接判定方案（BLE 扫描已关闭）");
         } else {
             stopGattService();
             logMsg("GATT 连接判定已关闭");
@@ -995,9 +996,9 @@ public class MainActivity extends Activity {
             stopBleScanService();
             startBleScanService();
         }
-        // v1.9.52：GATT 模式下换设备需重启连接
+        // GATT 方案下换设备需重启连接，并重置 GATT 自己的闩锁（v1.9.53 修：原误重置 BLE 闩锁）
         if (Prefs.gattEnabled(this)) {
-            Prefs.setBleUnlockLatched(this, false);
+            Prefs.setGattUnlockLatched(this, false);
             stopGattService();
             startGattService();
         }

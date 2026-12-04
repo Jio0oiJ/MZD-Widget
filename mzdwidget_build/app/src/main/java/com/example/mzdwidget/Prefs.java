@@ -13,12 +13,16 @@ public final class Prefs {
     private static final String K_PASSWORD = "password"; // 保存明文密码以便自动重登；仅本地
     private static final String K_BT_MAC = "bt_mac";         // 蓝牙触发设备 MAC
     private static final String K_BT_NAME = "bt_name";       // 蓝牙触发设备名称（仅显示）
-    private static final String K_BT_ENABLED = "bt_enabled"; // 蓝牙自动控车开关
+    private static final String K_BT_ENABLED = "bt_enabled"; // 蓝牙自动控车开关（旧版残留，v1.9.53 仅用于迁移）
+    // v1.9.53：自动控车方案唯一真相源 0=关闭 1=BLE扫描 2=GATT连接。
+    // 用户勾选哪套就保存哪套，开机只读这里，不再有「GATT 优先」之类的隐式优先级。
+    private static final String K_AUTO_MODE = "auto_mode";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
     private static final String K_BT_AWAY_SEC = "bt_away_sec"; // BLE 扫描：离开判定秒数
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
     private static final String K_BT_LOCK_RSSI = "bt_lock_rssi_threshold"; // v1.9.22 BLE 上锁信号阈值（dBm，负整数，独立滞回）
-    private static final String K_BT_UNLOCK_LATCH = "bt_unlock_latch"; // 本次靠近是否已解锁过
+    private static final String K_BT_UNLOCK_LATCH = "bt_unlock_latch"; // BLE 方案：本次靠近是否已解锁过
+    private static final String K_GATT_UNLOCK_LATCH = "gatt_unlock_latch"; // v1.9.53：GATT 方案独立闩锁（与 BLE 完全隔离）
     private static final String K_SOUND_ENABLED = "sound_enabled";     // v1.9.50：提示音总开关（默认开）
     private static final String K_UNLOCK_SOUND = "unlock_sound";       // v1.9.50：解锁音效（"0".."5" 内置 / content URI 自定义）
     private static final String K_LOCK_SOUND = "lock_sound";           // v1.9.50：上锁音效
@@ -111,26 +115,64 @@ public final class Prefs {
         btPrefs(c).edit().putBoolean(K_BT_UNLOCK_LATCH, latched).commit();
     }
 
+    /**
+     * v1.9.53：GATT 方案独立闩锁，与 BLE 闩锁物理隔离。
+     * GATT 靠近/离开只读写这一份，绝不触碰 bleUnlockLatched，杜绝两套判定互相污染。
+     */
+    public static boolean gattUnlockLatched(Context c) {
+        return btPrefs(c).getBoolean(K_GATT_UNLOCK_LATCH, false);
+    }
+    public static void setGattUnlockLatched(Context c, boolean latched) {
+        btPrefs(c).edit().putBoolean(K_GATT_UNLOCK_LATCH, latched).commit();
+    }
+
     public static void saveBtDevice(Context c, String mac, String name) {
         btPrefs(c).edit().putString(K_BT_MAC, mac).putString(K_BT_NAME, name).apply();
     }
     public static String btMac(Context c) { return btPrefs(c).getString(K_BT_MAC, ""); }
     public static String btName(Context c) { return btPrefs(c).getString(K_BT_NAME, ""); }
-    public static void setBtEnabled(Context c, boolean enabled) {
-        btPrefs(c).edit().putBoolean(K_BT_ENABLED, enabled).apply();
+    /**
+     * v1.9.53：自动控车方案 = 用户勾选的唯一方案，开机只读它。
+     * 0=关闭 / 1=BLE 扫描 / 2=GATT 连接。默认 -1 表示本版本首次读取，需从旧开关迁移。
+     * 迁移规则：旧版恰好一套开→继承该套；两套都开（历史残留）或都没开→归零，
+     * 不替用户选边（用户要求「勾选哪套方案保存哪套」，静默择一违背该原则）。
+     */
+    public static int autoMode(Context c) {
+        android.content.SharedPreferences p = btPrefs(c);
+        int mode = p.getInt(K_AUTO_MODE, -1);
+        if (mode != -1) return (mode == 1 || mode == 2) ? mode : 0;
+        boolean ble = p.getBoolean(K_BT_ENABLED, false);
+        boolean gatt = p.getBoolean(K_GATT_ENABLED, false);
+        int migrated = (ble && !gatt) ? 1 : ((gatt && !ble) ? 2 : 0);
+        p.edit().putInt(K_AUTO_MODE, migrated).apply();
+        return migrated;
     }
-    public static boolean btEnabled(Context c) { return btPrefs(c).getBoolean(K_BT_ENABLED, false); }
+    /** 直接设定方案（UI 勾选哪套就存哪套）；非法值归零 */
+    public static void setAutoMode(Context c, int mode) {
+        btPrefs(c).edit().putInt(K_AUTO_MODE, (mode == 1 || mode == 2) ? mode : 0).apply();
+    }
+
+    public static void setBtEnabled(Context c, boolean enabled) {
+        // BLE 开关 = 方案 1 的视图；关闭时仅当当前正是方案 1 才归零，避免误清 GATT 方案
+        int cur = autoMode(c);
+        if (enabled) setAutoMode(c, 1);
+        else if (cur == 1) setAutoMode(c, 0);
+    }
+    public static boolean btEnabled(Context c) { return autoMode(c) == 1; }
     /** v1.9.25：手环遥控开关，默认关闭，需用户主动开启 */
     public static void setWearEnabled(Context c, boolean enabled) {
         btPrefs(c).edit().putBoolean(K_WEAR_ENABLED, enabled).apply();
     }
     public static boolean wearEnabled(Context c) { return btPrefs(c).getBoolean(K_WEAR_ENABLED, false); }
 
-    /* ===== v1.9.52：GATT 连接判定（与 BLE 扫描互斥，共用 bt_mac 指定的设备） ===== */
+    /* ===== v1.9.52：GATT 连接判定（v1.9.53 起方案层与 BLE 互斥，安全阀门完全独立） ===== */
     public static void setGattEnabled(Context c, boolean enabled) {
-        btPrefs(c).edit().putBoolean(K_GATT_ENABLED, enabled).apply();
+        // GATT 开关 = 方案 2 的视图；关闭时仅当当前正是方案 2 才归零
+        int cur = autoMode(c);
+        if (enabled) setAutoMode(c, 2);
+        else if (cur == 2) setAutoMode(c, 0);
     }
-    public static boolean gattEnabled(Context c) { return btPrefs(c).getBoolean(K_GATT_ENABLED, false); }
+    public static boolean gattEnabled(Context c) { return autoMode(c) == 2; }
 
     /** 稳定连接多少秒判定「靠近」（触发解锁判定），默认 3 秒，可调 1~30 */
     public static int gattConnectSec(Context c) {

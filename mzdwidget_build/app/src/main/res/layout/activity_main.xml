@@ -537,7 +537,7 @@
                     android:textStyle="bold" />
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="主动连接 BLE 设置里选定的设备：稳定连上 N 秒判靠近解锁，稳定断开 M 秒判离开上锁；两次判定强制最小间隔。操作前实时查车况，行驶中不动作。与 BLE 扫描互斥，开启本开关会自动关闭 BLE 扫描。"
+                    android:text="主动连接 BLE 设置里选定的设备：稳定连上 N 秒判靠近解锁，稳定断开 M 秒判离开上锁；两次判定强制最小间隔。操作前实时查车况，行驶中不动作。本方案的安全判定与闩锁完全独立于 BLE 扫描，两者为单选方案：勾选本方案会自动关闭 BLE 扫描，开机沿用本方案。"
                     android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="4dp" />
 
                 <TextView android:id="@+id/tv_gatt_device"

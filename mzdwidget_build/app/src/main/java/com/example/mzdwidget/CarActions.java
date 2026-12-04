@@ -412,6 +412,99 @@ public final class CarActions {
         }
     }
 
+    /* ==================== v1.9.53：GATT 方案独立安全阀门 ==================== */
+    /*
+     * 与 BLE 方案「逻辑对称、状态隔离」：
+     *  - 闩锁用 Prefs.gattUnlockLatched，绝不触碰 bleUnlockLatched；
+     *  - 日志标记【GATT靠近】【GATT离开】，指令 reason 标 GATT，便于 CtrlLog 区分两套来源；
+     *  - 底层实时查车况 refreshAndWait、行驶中 started==true/null 跳过、绝不盲锁，
+     *    与 BLE 版完全相同的严格度，不因换了判定来源而放宽任何一条。
+     * 两套方法互不调用，任何一套的修改都不会影响另一套。
+     */
+
+    /** GATT 稳定连接判定靠近：实时查车况 → 行驶中不解锁 → 独立闩锁防重复下发 */
+    public static void onGattPresent(Context c, Callback cb) {
+        if (!Prefs.isLoggedIn(c)) {
+            if (cb != null) cb.onResult(false, "未登录，跳过 GATT 靠近解锁");
+            return;
+        }
+        boolean needRefresh = false;
+        try {
+            Api.CarState s = CarStateCache.get(c).refreshAndWait(c);
+            if (statusUnavailable(s)) {
+                CtrlLog.w(TAG,"【GATT靠近】车况在线查询失败，本次跳过待重试");
+                if (cb != null) cb.onResult(false, "车况查询失败，本次跳过待重试");
+                return;
+            }
+            // 发动机状态未知/已启动一律不解锁（与 BLE 同款最高优先级安全闸）
+            if (s == null || s.started == null) {
+                CtrlLog.w(TAG,"【GATT靠近】发动机状态未知(started为空)，跳过待重试");
+                if (cb != null) cb.onResult(false, "发动机状态未知，本次跳过待重试");
+                return;
+            }
+            if (Boolean.TRUE.equals(s.started)) {
+                if (cb != null) cb.onResult(true, "发动机已启动，跳过 GATT 靠近解锁（行驶中不开门）");
+                return;
+            }
+            if (Boolean.TRUE.equals(s.unlocked)) {
+                Prefs.setGattUnlockLatched(c, true);
+                if (cb != null) cb.onResult(true, "车辆已解锁，本次 GATT 靠近不再重复解锁");
+                return;
+            }
+            if (Boolean.FALSE.equals(s.unlocked)) {
+                Prefs.setGattUnlockLatched(c, false);
+                unlock(c, "GATT 稳定连接：判定靠近自动解锁");
+                Prefs.setGattUnlockLatched(c, true);
+                needRefresh = true;
+                if (cb != null) cb.onResult(true, "GATT 稳定连接，已自动解锁（本次靠近仅一次）");
+                return;
+            }
+            CtrlLog.w(TAG,"【GATT靠近】车况字段不足以判定，跳过待重试");
+            if (cb != null) cb.onResult(false, "车况字段不足，跳过待重试");
+        } catch (Exception e) {
+            if (cb != null) cb.onResult(false, "GATT 连接但解锁失败：" + shortErr(e));
+        } finally {
+            if (needRefresh) CarWidget.requestFastRefresh(c);
+        }
+    }
+
+    /** GATT 稳定断开判定离开：只有明确 unlocked==true 且明确未启动才上锁（绝不盲锁） */
+    public static void onGattAbsent(Context c, Callback cb) {
+        if (!Prefs.isLoggedIn(c)) {
+            if (cb != null) cb.onResult(false, "未登录，跳过 GATT 自动上锁");
+            return;
+        }
+        boolean needRefresh = false;
+        try {
+            Api.CarState s = CarStateCache.get(c).refreshAndWait(c);
+            if (s == null || !Boolean.TRUE.equals(s.unlocked)) {
+                if (s != null && Boolean.FALSE.equals(s.unlocked)) {
+                    Prefs.setGattUnlockLatched(c, false);
+                    if (cb != null) cb.onResult(true, "GATT 已断开，车辆已锁，跳过上锁指令");
+                } else if (cb != null) {
+                    cb.onResult(true, "车况未明确车门未锁，跳过 GATT 自动上锁（绝不盲锁）");
+                }
+                return;
+            }
+            if (Boolean.TRUE.equals(s.started)) {
+                if (cb != null) cb.onResult(true, "GATT 已断开，但发动机已启动，保持现状");
+                return;
+            }
+            if (s.started == null) {
+                if (cb != null) cb.onResult(true, "发动机状态未知，跳过 GATT 自动上锁（保持现状）");
+                return;
+            }
+            lock(c, "GATT 稳定断开：判定离开自动上锁");
+            Prefs.setGattUnlockLatched(c, false);
+            needRefresh = true;
+            if (cb != null) cb.onResult(true, "GATT 稳定断开且车辆未启动，已自动上锁");
+        } catch (Exception e) {
+            if (cb != null) cb.onResult(false, "GATT 离开处理失败：" + shortErr(e));
+        } finally {
+            if (needRefresh) CarWidget.requestFastRefresh(c);
+        }
+    }
+
     /** 原 toast 提示改为写 log（本项目已移除所有 Toast） */
     public static void logMsg(final String msg) {
         CtrlLog.i(TAG,msg);
