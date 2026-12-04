@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
             logMsg("【手环诊断】" + (text == null ? "无结果" : text));
         }
     };
-    private CheckBox cbWearEnable, cbSoundEnable;
+    private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave;
     private Spinner spBtMode, spUnlockSound, spLockSound;
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
     private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
@@ -306,6 +306,20 @@ public class MainActivity extends Activity {
                 });
 
         refreshBtDeviceText();
+
+        // v1.9.57：全局 WiFi 节电开关（对 BLE / GATT 两套方案同时生效），切换即对齐服务
+        cbBtWifiSave = findViewById(R.id.cb_bt_wifi_save);
+        cbBtWifiSave.setChecked(Prefs.btWifiSaveEnabled(this));
+        refreshBtWifiState();
+        cbBtWifiSave.setOnCheckedChangeListener((v, checked) -> {
+            Prefs.setBtWifiSaveEnabled(this, checked);
+            refreshBtWifiState();
+            BtWifiGuard.apply(this);
+            logMsg(checked
+                    ? "WiFi 节电已开启：连 WiFi 暂停 BLE/GATT 全部蓝牙调用，断开后自动恢复"
+                    : "WiFi 节电已关闭：蓝牙自动控车不再受 WiFi 影响");
+        });
+
         btnPickBt.setOnClickListener(v -> {
             if (!hasBtPermission()) { requestBtPermission(); return; }
             startBleDevicePicker();
@@ -323,10 +337,20 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
 
-        // 服务被系统回收后重新进入界面：按已保存方案补启一次
-        String mac = Prefs.btMac(this);
-        if (mode != 0 && hasBtPermission() && mac != null && !mac.isEmpty()) {
-            if (mode == 1) startBleScanService(); else startGattService();
+        // v1.9.57：服务被系统回收后重新进入界面，统一走全局闸门（含 WiFi 节电判断）
+        BtWifiGuard.apply(this);
+    }
+
+    /** 设置页实时展示节电闸门状态：连 WiFi 时明确告知蓝牙已暂停 */
+    private void refreshBtWifiState() {
+        TextView tv = findViewById(R.id.tv_bt_wifi_state);
+        if (tv == null) return;
+        if (!Prefs.btWifiSaveEnabled(this)) {
+            tv.setText("节电已关闭 · 蓝牙自动控车不受 WiFi 影响");
+        } else if (BtWifiGuard.isWifiConnected(this)) {
+            tv.setText("当前已连 WiFi · BLE 扫描与 GATT 连接/重连已暂停（省电）");
+        } else {
+            tv.setText("当前未连 WiFi · 蓝牙自动控车正常启用");
         }
     }
 
@@ -350,21 +374,16 @@ public class MainActivity extends Activity {
         if (old == mode) { updateBtModeSections(mode); return; }
 
         Prefs.setAutoMode(this, mode);
-        if (mode == 1) {
-            stopGattService();
-            Prefs.setBleUnlockLatched(this, false);
-            startBleScanService();
-            logMsg("已切到 BLE 扫描方案（GATT 连接判定已关闭）");
-        } else if (mode == 2) {
-            stopBleScanService();
-            Prefs.setGattUnlockLatched(this, false);
-            startGattService();
-            logMsg("已切到 GATT 连接判定方案（BLE 扫描已关闭）");
-        } else {
-            stopBleScanService();
-            stopGattService();
-            logMsg("自动控车已关闭");
+        // v1.9.57：闩锁按方案独立重置；服务启停统一交给全局闸门（含 WiFi 节电判断）
+        if (mode == 1) Prefs.setBleUnlockLatched(this, false);
+        else if (mode == 2) Prefs.setGattUnlockLatched(this, false);
+        BtWifiGuard.apply(this);
+        String msg = mode == 1 ? "已切到 BLE 扫描方案（GATT 连接判定已关闭）"
+                : (mode == 2 ? "已切到 GATT 连接判定方案（BLE 扫描已关闭）" : "自动控车已关闭");
+        if (mode != 0 && !BtWifiGuard.bluetoothAllowed(this)) {
+            msg += "；当前连着 WiFi 且开启节电，蓝牙已暂停，断开后自动恢复";
         }
+        logMsg(msg);
         updateBtModeSections(mode);
     }
 
@@ -449,23 +468,6 @@ public class MainActivity extends Activity {
     }
 
     private interface GattSeekCb { void onValue(int v); }
-
-    private void startGattService() {
-        try {
-            Intent i = new Intent(this, GattConnectService.class);
-            i.setAction(GattConnectService.ACTION_START);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
-        } catch (Exception e) { logMsg("无法启动 GATT 服务：" + e.getMessage()); }
-    }
-
-    private void stopGattService() {
-        try {
-            Intent i = new Intent(this, GattConnectService.class);
-            i.setAction(GattConnectService.ACTION_STOP);
-            startService(i);
-        } catch (Exception ignored) { }
-    }
 
     /* ==================== v1.9.51：首页 → 二级设置页导航 ==================== */
     private int currentPageId = 0; // 0 = 首页
@@ -770,6 +772,8 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refreshAccessibilityButton();
+        refreshBtWifiState();
+        BtWifiGuard.apply(this); // 回前台复核一次，防后台网络回调漏送
         try {
             registerReceiver(wearDiagReceiver, new IntentFilter(WearRelayService.ACTION_WEAR_DIAG));
         } catch (Exception ignored) { }
@@ -847,6 +851,10 @@ public class MainActivity extends Activity {
 
     /** 扫描周边正在广播的 BLE 设备，点击选中作为触发设备（无需配对/连接） */
     private void startBleDevicePicker() {
+        if (!BtWifiGuard.bluetoothAllowed(this)) {
+            logMsg("当前连着 WiFi 且开启节电，蓝牙扫描已暂停；请断开 WiFi 或关闭节电后再选设备");
+            return;
+        }
         BluetoothAdapter ba = BluetoothAdapter.getDefaultAdapter();
         if (ba == null) { logMsg("本机没有蓝牙"); return; }
         if (!ba.isEnabled()) { logMsg("请先打开手机蓝牙再扫描"); return; }
@@ -929,17 +937,11 @@ public class MainActivity extends Activity {
         Prefs.saveBtDevice(this, mac, name == null ? "" : name);
         refreshBtDeviceText();
         logMsg("已选择蓝牙设备：" + (name == null || name.isEmpty() ? mac : name));
-        if (Prefs.btEnabled(this)) {
-            Prefs.setBleUnlockLatched(this, false);
-            stopBleScanService();
-            startBleScanService();
-        }
-        // GATT 方案下换设备需重启连接，并重置 GATT 自己的闩锁（v1.9.53 修：原误重置 BLE 闩锁）
-        if (Prefs.gattEnabled(this)) {
-            Prefs.setGattUnlockLatched(this, false);
-            stopGattService();
-            startGattService();
-        }
+        // v1.9.57：换设备按当前方案重置对应闩锁，启停统一由全局闸门负责；
+        // 连 WiFi 且开启节电时只保存设备，不启动任何蓝牙服务。
+        if (Prefs.btEnabled(this)) Prefs.setBleUnlockLatched(this, false);
+        if (Prefs.gattEnabled(this)) Prefs.setGattUnlockLatched(this, false);
+        BtWifiGuard.apply(this);
     }
 
     private void stopPickScan() {
@@ -953,23 +955,6 @@ public class MainActivity extends Activity {
         if (pickDialog != null && pickDialog.isShowing()) {
             try { pickDialog.dismiss(); } catch (Exception ignored) { }
         }
-    }
-
-    private void startBleScanService() {
-        try {
-            Intent i = new Intent(this, BleScanService.class);
-            i.setAction(BleScanService.ACTION_START);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-            else startService(i);
-        } catch (Exception e) { logMsg("无法启动 BLE 扫描服务：" + e.getMessage()); }
-    }
-
-    private void stopBleScanService() {
-        try {
-            Intent i = new Intent(this, BleScanService.class);
-            i.setAction(BleScanService.ACTION_STOP);
-            startService(i);
-        } catch (Exception ignored) { }
     }
 
     // ===== v1.9.25 手环遥控转发服务 =====

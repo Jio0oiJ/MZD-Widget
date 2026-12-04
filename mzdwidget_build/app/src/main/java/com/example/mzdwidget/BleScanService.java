@@ -18,10 +18,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -52,8 +48,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   - 去抖趋势判定取代单帧阈值：有信号时每 0.3 秒采一个 RSSI，10 点滑动均值去抖，
  *     再对最近 5 个均值做线性斜率拟合，看信号整体在变强还是变弱（不看单帧）。
  *     接近 = 去抖均值达标且趋势不下降 → 解锁；离开 = 去抖均值低于阈值且趋势明确走低 → 上锁。
- *     断崖式消失（WiFi 停扫、熄屏、蓝牙关闭、设备掉线）没有采样过程，判异常、不锁车。
- *   - 连 WiFi 时停止连续 BLE 扫描省电，同时冻结离开判定；断开 WiFi 立即恢复扫描。
+ *     断崖式消失（停服、熄屏、蓝牙关闭、设备掉线）没有采样过程，判异常、不锁车。
+ *   - v1.9.57 起 WiFi 省电由全局 BtWifiGuard 统一闸门：连 WiFi 直接停掉本服务，
+ *     断开 WiFi 再由闸门恢复，本服务内不再有独立 WiFi 判断。
  *   - 10 秒窗口由本服务内部维护：解锁与上锁共用，任意两条 BLE 自动指令之间
  *     至少间隔 10 秒；桌面按钮与一键启动不受此窗口限制。
  *   - 「解锁闩锁」：本次靠近成功解锁后，直到下次离开发出锁车命令之前，
@@ -61,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * v1.9.24：扫描期间持 PARTIAL_WAKE_LOCK（watchdog 每秒续期、带 1.5s 超时兜底），
  *   对抗熄屏后 Doze 把 BLE 扫描占空比压到极低——否则 0.3s 采样攒不满 10 点，
- *   趋势判定到不了输出，表现为「熄屏靠近/离开都不动作」。停扫/WiFi/蓝牙关即放锁。
+ *   趋势判定到不了输出，表现为「熄屏靠近/离开都不动作」。停扫/停服/蓝牙关即放锁。
  *   配合 root 下把本包加入 deviceidle 白名单效果最佳（见 README）。
  *
  * 前台通知实时反映目标设备状态：在附近/已离开、RSSI、最近可见时间、
@@ -109,7 +106,7 @@ public class BleScanService extends Service {
      *     接近 = 去抖均值>=【解锁阈值】 且 斜率不下降（上升或持平）→ 解锁；
      *     离开 = 去抖均值<【上锁阈值】 且 斜率明确为负（走低）→ 上锁；
      *     v1.9.22 起解锁/上锁双阈值分离（默认 -70 / -78），中间为滞回区，防临界抖动反复触发。
-     *     断崖式消失（WiFi 暂停、熄屏、蓝牙关闭、设备掉线）没有采样过程，一律判异常、绝不锁车。
+     *     断崖式消失（停服、熄屏、蓝牙关闭、设备掉线）没有采样过程，一律判异常、绝不锁车。
      */
     private static final long SAMPLE_MS = 300L;          // 有回调时的采样节流：0.3 秒
     private static final int AVG_POINTS = 10;            // 滑动均值窗口：10 点 ≈ 3 秒
@@ -147,14 +144,12 @@ public class BleScanService extends Service {
     private volatile boolean lastBtOn = true;
     private SharedPreferences presencePrefs;
 
-    /** v1.9.19：连 WiFi 时停扫省电；断开后恢复。停扫期间同时冻结离开判定。 */
-    private volatile boolean wifiConnected = false;
-    private ConnectivityManager connectivity;
-    private ConnectivityManager.NetworkCallback networkCb;
+    // v1.9.57：WiFi 判断已收归全局 BtWifiGuard，本服务不再自行监听网络。
+    // 连 WiFi 时闸门会停掉本服务；服务自己只做「当前方案/权限 + 节电闸门」自检自停。
 
     /**
      * v1.9.24：部分唤醒锁——熄屏时阻止 CPU suspend 把 BLE 扫描压到极低占空比。
-     * 只在「正在扫描且未停止/未连 WiFi/蓝牙开」时持有，带超时兜底：watchdog 每秒续期，
+     * 只在「正在扫描且未停止/蓝牙开」时持有，带超时兜底：watchdog 每秒续期，
      * 任何路径漏释放最多耗电 WAKELOCK_HOLD_MS，不会永久唤醒。
      */
     private PowerManager.WakeLock scanWakeLock;
@@ -219,8 +214,8 @@ public class BleScanService extends Service {
             else diagWeak.incrementAndGet();
 
             // v1.9.20：单帧 RSSI 不再直接触发动作，必须经 0.3 秒采样→10 点均值→均值斜率去抖。
-            // WiFi 暂停扫描期间不会有回调；断崖式消失同样不产生弱信号趋势，故不会上锁。
-            if (valid && !wifiConnected && !stopped) {
+            // v1.9.57：WiFi 暂停由全局闸门停服实现，停服后不再有回调；断崖式消失不产生弱信号趋势，故不会上锁。
+            if (valid && !stopped) {
                 int trend = onRssiSample(now, rssi);
                 if (trend == TREND_STRONG && !present && tryClaimActionWindow(now)) {
                     setPresent(true);
@@ -304,77 +299,9 @@ public class BleScanService extends Service {
         sf.addAction(Intent.ACTION_SCREEN_ON);
         sf.addAction(Intent.ACTION_SCREEN_OFF);
         try { registerReceiver(screenReceiver, sf); } catch (Exception ignored) { }
-
-        // v1.9.19：监听 WiFi 连接状态。回调在系统线程，统一 post 到主线程再改服务状态。
-        connectivity = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        wifiConnected = isWifiConnected();
-        if (connectivity != null) {
-            networkCb = new ConnectivityManager.NetworkCallback() {
-                @Override public void onAvailable(Network network) { main.post(BleScanService.this::applyWifiState); }
-                @Override public void onLost(Network network) { main.post(BleScanService.this::applyWifiState); }
-                @Override public void onUnavailable() { main.post(BleScanService.this::applyWifiState); }
-            };
-            try {
-                connectivity.registerNetworkCallback(
-                        new NetworkRequest.Builder()
-                                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                                .build(),
-                        networkCb);
-            } catch (Exception e) {
-                Log.w(TAG, "注册 WiFi 状态监听失败：" + e.getMessage());
-                networkCb = null;
-            }
-        }
     }
 
-    /** v1.9.19：当前是否连着 WiFi（只判传输类型，不要求已验证上网） */
-    private boolean isWifiConnected() {
-        try {
-            if (connectivity == null) {
-                connectivity = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            }
-            if (connectivity == null) return false;
-            Network n = connectivity.getActiveNetwork();
-            if (n == null) return false;
-            NetworkCapabilities nc = connectivity.getNetworkCapabilities(n);
-            return nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * v1.9.19：WiFi 连接状态变化入口。
-     * 连上 → 停 BLE 扫描 + 冻结判定；断开 → 立刻恢复扫描，并清趋势重新采样建立去抖均值。
-     */
-    private void applyWifiState() {
-        if (stopped) return; // v1.9.21：STOP 后 WiFi 回调不得再把扫描拉起来
-        boolean nowWifi = isWifiConnected();
-        if (nowWifi == wifiConnected) return;
-        wifiConnected = nowWifi;
-        clearTrend();
-        long now = System.currentTimeMillis();
-        if (wifiConnected) {
-            if (scanning) stopScanInternal();
-            releaseWakeLock(); // v1.9.24：WiFi 暂停扫描时明确放锁
-            scanNote = "已连接 WiFi · BLE 暂停（省电）";
-            lastResultAt = now; // 防止自愈重启把暂停中的扫描又拉起来
-            CtrlLog.i(TAG, "【WiFi 省电】已连接 WiFi：停止连续扫描，离开判定冻结");
-        } else {
-            scanNote = "WiFi 已断开，恢复扫描";
-            lastSeen = now;    // 仅用于通知栏"多久前可见"，不参与趋势判定
-            screenOnAt = now;
-            lastResultAt = now;
-            restartAt = 0L;
-            if (Prefs.btEnabled(this) && hasPermission() && isBtOn()) {
-                startScanInternal(false);
-            }
-            CtrlLog.i(TAG, "【WiFi 省电】WiFi 断开：恢复 BLE 连续扫描");
-        }
-        postNotify(true);
-    }
-
-    /** 清空趋势样本：切设备、WiFi 切换、蓝牙开、亮屏、服务停止时都要重新建立过程。 */
+    /** 清空趋势样本：切设备、蓝牙开、亮屏、服务停止时都要重新建立过程。 */
     private void clearTrend() {
         synchronized (trendLock) {
             rssiSamples.clear();
@@ -499,7 +426,7 @@ public class BleScanService extends Service {
             clearTrend();
             setPresent(false);
             main.removeCallbacks(watchdogLoop);
-            main.removeCallbacksAndMessages(null); // 清掉已排队的通知/WiFi runnable，防停止后复活
+            main.removeCallbacksAndMessages(null); // 清掉已排队的通知 runnable，防停止后复活
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
@@ -520,16 +447,21 @@ public class BleScanService extends Service {
         // 设备被重新选择后服务可能被复用：MAC/名称变了才重置在场状态。
         // 进程被杀重建、蓝牙关→开、服务重启都不能重置 present，
         // 否则亮屏后第一次扫到目标会被误判成「重新靠近」而重复解锁。
-        String key = filterKey();
-        wifiConnected = isWifiConnected();
-        if (wifiConnected) {
-            // v1.9.19：连 WiFi 时不启动连续扫描；离开判定在 watchdog 中一并冻结。
+        // v1.9.57：全局 WiFi 节电闸门自检。唯一的 WiFi 判断在 BtWifiGuard，
+        // 这里只执行其结论：闸门关闭时本服务立即自停，绝不启动任何扫描。
+        if (!BtWifiGuard.bluetoothAllowed(this)) {
+            Log.i(TAG, "【WiFi 节电】闸门关闭，BLE 服务自停");
+            stopped = true;
             stopScanInternal();
             clearTrend();
-            scanNote = "已连接 WiFi · BLE 暂停（省电）";
-            lastResultAt = System.currentTimeMillis();
-            CtrlLog.i(TAG, "【WiFi 省电】已连接 WiFi：停止连续扫描，离开判定冻结");
-        } else if (scanning && !key.equals(activeFilterKey)) {
+            main.removeCallbacks(watchdogLoop);
+            main.removeCallbacksAndMessages(null);
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        String key = filterKey();
+        if (scanning && !key.equals(activeFilterKey)) {
             restartScan(true);
         } else {
             startScanInternal(false);
@@ -555,7 +487,8 @@ public class BleScanService extends Service {
             } catch (Throwable t) {
                 Log.w(TAG, "看门狗本轮异常（已跳过，循环继续）：" + t);
             } finally {
-                main.postDelayed(this, WATCHDOG_MS);
+                // v1.9.57：闸门/STOP 导致自停后不再自调度，杜绝停服后继续扫的机会
+                if (!stopped) main.postDelayed(this, WATCHDOG_MS);
             }
         }
     };
@@ -574,15 +507,18 @@ public class BleScanService extends Service {
             }
         }
 
-        // v1.9.19：连 WiFi 时扫描已停，这里同步冻结一切离开判定，
-        // 也避免 60 秒零回调自愈把暂停中的扫描又拉起来。
-        if (wifiConnected) {
-            if (scanning) stopScanInternal();
-            releaseWakeLock(); // v1.9.24：WiFi 暂停扫描时明确放锁
-            scanNote = "已连接 WiFi · BLE 暂停（省电）";
-            lastResultAt = now;
+        // v1.9.57：全局 WiFi 节电闸门复核（网络回调丢失时的兜底）。闸门关闭即停服，
+        // 保证连 WiFi 时不再扫描、不持唤醒锁、不继续任何离开判定。
+        if (!BtWifiGuard.bluetoothAllowed(this)) {
+            stopped = true;
+            stopScanInternal();
+            clearTrend();
+            releaseWakeLock();
+            main.removeCallbacks(watchdogLoop);
+            main.removeCallbacksAndMessages(null);
             if (diagCb.get() > 0) persistDiag();
-            postNotify(false);
+            stopForeground(true);
+            stopSelf();
             return;
         }
 
@@ -608,10 +544,10 @@ public class BleScanService extends Service {
                 restartScan(false);
             }
         }
-        // v1.9.24：只有真正在扫描时才续保活锁。上面 wifiConnected/蓝牙关/非扫描分支
+        // v1.9.24：只有真正在扫描时才续保活锁。上面节电闸门/蓝牙关/非扫描分支
         // 要么已 return、要么 stopScanInternal 已放锁，这里 acquire 不会在这些状态下误持。
         // 熄屏时靠这每秒续期维持 BLE 占空比，让采样攒得满、趋势判得出靠近/离开。
-        if (!stopped && scanning && btOn && !wifiConnected) acquireWakeLock();
+        if (!stopped && scanning && btOn) acquireWakeLock();
         else releaseWakeLock();
 
         // v1.9.20：离开判定改由扫描回调的「10 点均值 + 斜率」去抖趋势驱动。
@@ -681,8 +617,7 @@ public class BleScanService extends Service {
 
     private void startScanInternal(boolean resetState) {
         if (scanning) return;
-        // v1.9.19：连 WiFi 时绝不自愈重启扫描；离开判定也已在 watchdog 中冻结。
-        if (wifiConnected) return;
+        // v1.9.57：WiFi 闸门已在 onStartCommand/watchdog 复核，本函数只管扫描本身
         if (!hasPermission()) return;
         clearTrend();
         if (adapter == null) adapter = BluetoothAdapter.getDefaultAdapter();
@@ -873,8 +808,7 @@ public class BleScanService extends Service {
             rssi = "暂无信号数据";
         }
         String seen = lastSeen > 0 ? ago(now - lastSeen) + "前可见" : "尚未发现";
-        String content = rssi + " · " + seen
-                + (wifiConnected ? " · WiFi 暂停扫描" : (screenOn ? "" : " · 熄屏"));
+        String content = rssi + " · " + seen + (screenOn ? "" : " · 熄屏");
 
         int threshold = Prefs.btRssiThreshold(c); // 展开行仍显示解锁阈值
         StringBuilder big = new StringBuilder();
@@ -926,7 +860,6 @@ public class BleScanService extends Service {
 
     /** 通知栏里直接说明当前判定状态，方便排查误锁误解锁 */
     private String guardText(long now) {
-        if (wifiConnected) return "已连接 WiFi · BLE 扫描暂停（省电），离开判定冻结";
         if (lastSeen <= 0) return "尚未发现目标 · 去抖趋势判定未开始";
         // v1.9.23：只客观描述斜率方向，不写「可上锁」这类结论——真实动作还要同时看
         // 去抖均值落在解锁/上锁阈值的哪一侧，单看斜率会在 -0.5~0 之间给出与判定相反的结论。
@@ -982,9 +915,6 @@ public class BleScanService extends Service {
         clearTrend();
         main.removeCallbacks(watchdogLoop);
         main.removeCallbacksAndMessages(null);
-        if (networkCb != null && connectivity != null) {
-            try { connectivity.unregisterNetworkCallback(networkCb); } catch (Exception ignored) { }
-        }
         try { unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
         super.onDestroy();
     }

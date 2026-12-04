@@ -17,6 +17,8 @@ public final class Prefs {
     // v1.9.53：自动控车方案唯一真相源 0=关闭 1=BLE扫描 2=GATT连接。
     // 用户勾选哪套就保存哪套，开机只读这里，不再有「GATT 优先」之类的隐式优先级。
     private static final String K_AUTO_MODE = "auto_mode";
+    // v1.9.57：WiFi 下禁用蓝牙节电（默认开）。连 WiFi 视为在室内，全局暂停 BLE 扫描/GATT 连接重连。
+    private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
     private static final String K_BT_AWAY_SEC = "bt_away_sec"; // BLE 扫描：离开判定秒数
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
@@ -160,6 +162,15 @@ public final class Prefs {
         else if (cur == 1) setAutoMode(c, 0);
     }
     public static boolean btEnabled(Context c) { return autoMode(c) == 1; }
+
+    /* ===== v1.9.57：全局 WiFi 节电闸门（与 BLE/GATT 方案无关，默认开） ===== */
+    public static boolean btWifiSaveEnabled(Context c) {
+        return sp(c).getBoolean(K_BT_WIFI_SAVE, true);
+    }
+    public static void setBtWifiSaveEnabled(Context c, boolean enabled) {
+        sp(c).edit().putBoolean(K_BT_WIFI_SAVE, enabled).apply();
+    }
+
     /** v1.9.25：手环遥控开关，默认关闭，需用户主动开启 */
     public static void setWearEnabled(Context c, boolean enabled) {
         btPrefs(c).edit().putBoolean(K_WEAR_ENABLED, enabled).apply();

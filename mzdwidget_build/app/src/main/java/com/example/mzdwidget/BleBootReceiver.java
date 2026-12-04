@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
-/** 开机/应用更新后，若 BLE 自动控车开关仍打开且已选设备，自动恢复前台扫描服务。 */
+/** 开机/应用更新后，按用户保存的方案 + 全局 WiFi 节电闸门恢复自动控车服务。 */
 public class BleBootReceiver extends BroadcastReceiver {
 
     @Override
@@ -18,21 +18,9 @@ public class BleBootReceiver extends BroadcastReceiver {
 
         Context app = context.getApplicationContext();
 
-        // v1.9.53：自动控车方案只读用户勾选保存的 autoMode，开机用那一套，无任何隐式优先级。
-        // 1=BLE 扫描 / 2=GATT 连接 / 0=未启用。两套方案互斥，绝不同时启动。
-        int mode = Prefs.autoMode(app);
-        String mac = Prefs.btMac(app);
-        boolean hasDevice = mac != null && !mac.isEmpty();
-        if (hasDevice && (mode == 1 || mode == 2)) {
-            try {
-                Intent i = mode == 1
-                        ? new Intent(app, BleScanService.class)
-                        : new Intent(app, GattConnectService.class);
-                i.setAction(mode == 1 ? BleScanService.ACTION_START : GattConnectService.ACTION_START);
-                if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
-                else app.startService(i);
-            } catch (Exception ignored) { }
-        }
+        // v1.9.57：开机/应用更新统一交给全局闸门判断——只读用户保存的 autoMode，
+        // 同时复核 WiFi 节电、设备与权限；连着 WiFi 时两套蓝牙服务都不启动。
+        BtWifiGuard.apply(app);
 
         // v1.9.25：手环遥控开关独立，开机按自身开关恢复
         if (Prefs.wearEnabled(app)) {

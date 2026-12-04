@@ -2,15 +2,15 @@
 
 马自达远程控车的简洁 Android 桌面小组件。Java 编写、零第三方依赖，协议静态逆向自官方《MZD手机控车》App，**仅限本人账号与车辆使用**。
 
-当前版本 **v1.9.56（蓝牙自动控车合并页：BLE/GATT 单一下拉三选一 + 阈值全部滑块化 + GATT 重连间隔滑块；两套方案安全阀门与闩锁完全隔离 + 一键启动状态确认式三步 + 全局车况缓存 + 手环遥控 + 可自定义解锁/上锁音效 + 设置项归类到 6 个二级页面 + 手环 6 秒闲置自动回表盘；已移除 NFC 刷卡功能）** · 主界面顶部显示版本号 · [更新日志](#版本) · [BLE 控车判定逻辑清单](BLE控车判定逻辑清单.md)（复核用）
+当前版本 **v1.9.57（新增全局「WiFi 下禁用蓝牙」节电选项：连 WiFi 暂停 BLE 扫描与 GATT 连接/重连等全部蓝牙调用，断开自动恢复；BLE 模块内原有独立 WiFi 停扫判断已移除；蓝牙自动控车合并页 BLE/GATT 单一下拉三选一 + 阈值全部滑块化 + GATT 重连间隔滑块；两套方案安全阀门与闩锁完全隔离 + 一键启动状态确认式三步 + 全局车况缓存 + 手环遥控 + 可自定义解锁/上锁音效 + 设置项归类到 6 个二级页面 + 手环 6 秒闲置自动回表盘；已移除 NFC 刷卡功能）** · 主界面顶部显示版本号 · [更新日志](#版本) · [BLE 控车判定逻辑清单](BLE控车判定逻辑清单.md)（复核用）
 ## 下载
 
 本地交付（master 新主线，尚未推送 GitHub Release）：
 
 | 构建 | 文件 | 大小 | SHA256 |
 |---|---|---|---|
-| Debug | `MZD控车小组件-debug.apk` | 503,850 B | `c5d5c69857b094cdc2e32ce5e65146f9a931ac6155d8d3cefa57fdc028abb9f4` |
-| Release | `MZD控车小组件-release.apk` / `MZD控车小组件.apk` | 453,739 B | `541c6b56c6363a9723826cf58522bf5074ac520c810aa4735dc3e8bf09eb860a` |
+| Debug | `MZD控车小组件-debug.apk` | 505,130 B | `ef6572d2003fca27b960ea33fc2e0ec1f55193b068b7062befc9b3d7f3be9157` |
+| Release | `MZD控车小组件-release.apk` / `MZD控车小组件.apk` | 454,959 B | `552f46e427b4e82e90a728cb2c2476e266e826e90f1aff57a6fdf848f719b614` |
 | 手环 rpk | `MZD控车手环遥控-v1.3.7.rpk` | 10,791 B | `7ca702521b36ad8df33c05e0d11e3bf86caa304b56b505e6cca870b0071afd55` |
 
 历史公开版本仍在 [GitHub Releases](https://github.com/Jio0oiJ/MZD-Widget/releases)。
@@ -164,12 +164,13 @@ git checkout v1.9.21                    # 切到某个历史版本的源码快�
 
 - 仓库：`https://github.com/Jio0oiJ/MZD-Widget.git`（master 分支为当前主线）。
 - 打 tag 由 `tools/version-backup.sh` 在每次版本备份时自动完成（源码无改动也照打），并同时推送源码与 tag。
-- 现有 tag（保留最近 10 个）：`v1.9.47` ~ `v1.9.56`。
+- 现有 tag（保留最近 10 个）：`v1.9.48` ~ `v1.9.57`。
 - **历史限制**：`v1.9.0`~`v1.9.7` 开发期间未单独提交过；`v1.9.8`~`v1.9.41` 的旧 tag 已于 2026-11-27 从本地与远端清理，对应的 commit hash 记录在工作记忆中，仍可用 `git checkout <hash>` 回退。各版本变更记录保留在下方版本说明中。
 - 注意：tag 是本地不可变快照，回退只影响源码 checkout，不会自动重建/替换已安装的 APK；如需对应版本 APK 仍要按该版本重新编译。
 
 - **v1.9.10 / v1.9.9（已撤销）** — 曾把「设备被 GATT 连接后停播」做成 App 内自动检测（`gattBusy` 探测、占用时暂停自动上锁、主界面体检按钮），并合入扫描加固与宽扫诊断。**按用户要求已全部回滚**：不做自动检测、不加界面按钮；扫不到时由用户在系统蓝牙里删除配对即可。源码与交付 APK 均回到 `v1.9.8 / versionCode 37`。
-- **v1.9.56（当前版本）** — **GATT 断开重连间隔改为可调**，`versionCode 85`，rpk 不变（仍 v1.3.7）。此前断开后每 10 秒重连一次是写死的常量（`RECONNECT_MS`），本版新增 `Prefs.gattReconnectSec`（默认 10 秒，范围 3~60），GATT 参数区加第四个滑块「断开后多久重连一次」，`GattConnectService` 的 tick 每次读该 pref，拖动即时生效、无需重启服务。背景：GATT 用 `autoConnect=false` 主动连接，断开后系统不自动恢复，必须由 App 定时重连，否则人回来无法重新触发解锁；重连间隔现在可自己调。判定与安全逻辑一行未动。
+- **v1.9.57（当前版本）** — **新增全局「WiFi 下禁用蓝牙（省电）」选项**，`versionCode 86`，rpk 不变（仍 v1.3.7）。蓝牙自动控车二级页新增一个复选框（默认开）与实时状态文字：连着 WiFi 视为人在室内、不在车旁，全局停止 BLE 扫描服务与 GATT 连接/重连服务，断开 WiFi 后按用户保存的方案自动恢复；关闭该选项则蓝牙不再受 WiFi 影响。新增唯一闸门 `BtWifiGuard`：监听 WiFi 网络连上/断开（`ConnectivityManager.NetworkCallback`），按「用户方案 + WiFi + 设备 + 权限」幂等对齐两套服务；`MzdApp`、`BleBootReceiver`、无障碍 10 分钟兜底、App 回前台均统一经过该闸门。**BLE 模块内原有的独立 WiFi 判断全部移除**（字段、`NetworkCallback`、`applyWifiState`、看门狗冻结、通知文案），BLE 服务只保留闸门结论的自检自停；GATT 服务 `shouldStop()` 加入同一闸门，并修复 ACTION_STOP 未置停止标志导致断开回调误触发上锁的隐患。连 WiFi 时选设备扫描会被拦截并提示。判定逻辑、两套安全阀门与闩锁隔离均未改；手环遥控走网络通道不调用蓝牙，不受影响。
+- **v1.9.56** — **GATT 断开重连间隔改为可调**，`versionCode 85`，rpk 不变（仍 v1.3.7）。此前断开后每 10 秒重连一次是写死的常量（`RECONNECT_MS`），本版新增 `Prefs.gattReconnectSec`（默认 10 秒，范围 3~60），GATT 参数区加第四个滑块「断开后多久重连一次」，`GattConnectService` 的 tick 每次读该 pref，拖动即时生效、无需重启服务。背景：GATT 用 `autoConnect=false` 主动连接，断开后系统不自动恢复，必须由 App 定时重连，否则人回来无法重新触发解锁；重连间隔现在可自己调。判定与安全逻辑一行未动。
 - **v1.9.55** — **蓝牙自动控车界面合并重构**，`versionCode 84`，rpk 不变（仍 v1.3.7）。原先 BLE 与 GATT 各占一个开关、GATT 还单独占一个二级页，设置分散。本版把两套方案合并进同一个「蓝牙自动控车」二级页：顶部一个下拉框三选一（关闭 / BLE 扫描方案 / GATT 连接方案），下方只显示当前所选方案的参数区（`section_ble` / `section_gatt` 按选择显隐）。选中 BLE 显示解锁/上锁两个信号阈值滑块（-100~-30 dBm，拖动即时生效，阈值钳制同步回写）；选中 GATT 显示连接/断开时长与判定间隔三个滑块。选方案时校验蓝牙权限与已选设备，不满足则回弹下拉框；切换即停另一套服务并重置对应闩锁。首页入口从 7 个减回 6 个（删除「GATT 连接判定」独立入口），二级页从 7 减为 6。**底层判定、安全阀门、闩锁隔离、开机沿用 autoMode 全部沿用 v1.9.54，一行未改**；只重构 UI 与设置入口，服务启停与方案切换仍写同一个 `Prefs.autoMode` 真相源。覆盖安装即可，无需重刷 rpk。
 - **v1.9.54** — **v1.9.53 拆分后的独立全盘复查修复**，`versionCode 83`，rpk 不变（仍 v1.3.7）。独立复查发现并修复 3 处缺陷（均在 GATT 服务相对 BLE 服务缺失的防护）：① **僵尸服务（高）**：GATT 服务缺方案自检，切到 BLE 方案或关闭后若被系统 `START_STICKY` 重建仍会连设备并下发解锁/上锁——补 `shouldStop()` 自检，`onStartCommand` 启动前与 `tick` 每秒复核 `autoMode==2 && 蓝牙权限`，不满足即 `stopForeground+stopSelf` 返回 `START_NOT_STICKY`；② **在途判定越权（高）**：切换方案时正在网络等待的判定线程，返回后仍会发指令——判定线程入口与 `main.post` 回调内均加 `stopped` 复查；③ **通知残留（中）**：`onDestroy` 补 `stopForeground(true)`。另清理 2 处未使用 import。复查确认 A~E 五方面（旧键无旁路、视图语义、状态机无竞态、安全阀门对称、编译无误）均通过。
 - **v1.9.53** — **GATT 与 BLE 拆成完全独立的两套方案体系**，`versionCode 82`，rpk 不变（仍 v1.3.7）。用户要求两套体系彻底分开、安全阀门独立、开机无优先级。① **安全阀门独立**：新增 `CarActions.onGattPresent/onGattAbsent` 专属判定，逻辑与 BLE 版严格对称（实时查车况 `refreshAndWait` 不用缓存、`started==null/true` 一律跳过、绝不盲锁），但闩锁改 `Prefs.gattUnlockLatched` 与 BLE 的 `bleUnlockLatched` 物理隔离，日志/指令原因也标 GATT，互不污染。② **方案单选、开机无优先级**：新增 `Prefs.autoMode`（0=关/1=BLE/2=GATT）作为唯一真相源，`btEnabled/gattEnabled` 降级为它的视图；开机 `BleBootReceiver` 只读 autoMode 启对应一套，彻底删除"GATT 优先"兜底；旧版开关首读自动迁移（恰好一套开则继承，两套都开则归零不替用户选）。③ **顺带修复三处 bug**：GATT 判定原先在主线程做网络请求（ANR 风险）改后台线程；判定失败 `ok=false` 原先不复位导致永不重试，现复位 fired 但保留强制间隔防每秒空转；换设备时 GATT 分支误重置 BLE 闩锁已改对；无障碍保活补启逻辑补齐 GATT 方案对称性。原扫描方案默认仍启用。`MZD控车小组件.apk`/`-release.apk` 相同可覆盖装，`-debug.apk` 勿装；rpk 交付名 `MZD控车手环遥控-v1.3.7.rpk`。

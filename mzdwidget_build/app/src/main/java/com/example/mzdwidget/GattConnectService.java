@@ -208,9 +208,9 @@ public class GattConnectService extends Service {
         return true;
     }
 
-    /** 方案或权限已变（用户切到 BLE/关闭、撤销蓝牙权限）：停服，杜绝僵尸服务继续下发指令 */
+    /** 方案/权限/全局 WiFi 节电闸门变化：停服，杜绝僵尸服务继续连接或下发指令 */
     private boolean shouldStop() {
-        return Prefs.autoMode(this) != 2 || !hasPermission();
+        return Prefs.autoMode(this) != 2 || !hasPermission() || !BtWifiGuard.bluetoothAllowed(this);
     }
 
     private void stopByPolicy(String reason) {
@@ -279,6 +279,14 @@ public class GattConnectService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             Log.i(TAG, "【GATT】收到停止指令");
+            // v1.9.57：先置停止标志并断开 GATT，避免关连接产生的 DISCONNECTED 回调
+            // 被误判成「离开」下发上锁指令（节电停服/切方案都走这里）。
+            stopped = true;
+            main.removeCallbacksAndMessages(null);
+            if (gatt != null) {
+                try { gatt.close(); } catch (Exception ignored) { }
+                gatt = null;
+            }
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
