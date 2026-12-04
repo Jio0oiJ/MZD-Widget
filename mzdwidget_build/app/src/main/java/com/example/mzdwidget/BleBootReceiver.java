@@ -30,6 +30,23 @@ public class BleBootReceiver extends BroadcastReceiver {
             }
         }
 
+        // v1.9.52：GATT 连接判定，按自身开关恢复（与 BLE 扫描互斥，两者不会同时为开）
+        // 保险：若历史残留导致两者同开，以 GATT 优先，关掉 BLE 扫描开关
+        if (Prefs.gattEnabled(app) && Prefs.btEnabled(app)) {
+            Prefs.setBtEnabled(app, false);
+        }
+        if (Prefs.gattEnabled(app)) {
+            String mac = Prefs.btMac(app);
+            if (mac != null && !mac.isEmpty()) {
+                try {
+                    Intent gi = new Intent(app, GattConnectService.class);
+                    gi.setAction(GattConnectService.ACTION_START);
+                    if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(gi);
+                    else app.startService(gi);
+                } catch (Exception ignored) { }
+            }
+        }
+
         // v1.9.25：手环遥控开关独立，开机按自身开关恢复
         if (Prefs.wearEnabled(app)) {
             try {

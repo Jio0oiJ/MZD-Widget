@@ -1,0 +1,290 @@
+package com.example.mzdwidget;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothProfile;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Log;
+
+/**
+ * v1.9.52：GATT 连接判定自动控车（前台服务，主动连接指定 BLE 设备）。
+ *
+ * 与 BleScanService（只扫广播、不连接）互斥：GATT 连上设备后外设通常停止广播，
+ * 两套判定同时开会互相干扰，故启用 GATT 时必须关闭 BLE 扫描（由 MainActivity 保证）。
+ *
+ * 判定逻辑：
+ *   - 连上目标设备（STATE_CONNECTED）并稳定保持 N 秒（默认 3）→ 判「靠近」→
+ *     调 CarActions.onBlePresent（内部实时查车况、行驶中跳过、解锁闩锁）。
+ *   - 断开（STATE_DISCONNECTED）并稳定保持 M 秒（默认 5）→ 判「离开」→
+ *     调 CarActions.onBleAbsent（内部实时查车况、绝不盲锁）。
+ *   - 任意两次判定动作之间强制最小间隔（默认 60 秒），防抖动/反复下发指令。
+ *   - 冷启动/重连时的首次断开不触发上锁（须先连上过一次）；断开到重新连上的
+ *     中间态只更新状态，不误判。
+ *
+ * 安全：所有动作都经 CarActions.onBlePresent/onBleAbsent——操作前实时查车况
+ * （CarStateCache.refreshAndWait，绝不用旧缓存）、行驶中(engine started)一律跳过、
+ * 车况不可用一律保守跳过。本服务只做「连接稳定时长 + 间隔闸门」，不做任何裸指令。
+ */
+public class GattConnectService extends Service {
+
+    public static final String ACTION_START = "com.example.mzdwidget.GATT_START";
+    public static final String ACTION_STOP = "com.example.mzdwidget.GATT_STOP";
+
+    private static final String TAG = "MZDGatt";
+    private static final String CHANNEL_ID = "mzd_gatt_connect";
+    private static final int NOTIF_ID = 8803;
+    private static final long TICK_MS = 1000L;
+    private static final long RECONNECT_MS = 10 * 1000L; // 断开后每 10 秒尝试重连（autoConnect=false）
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private volatile boolean stopped = false;
+    private BluetoothAdapter adapter;
+    private BluetoothGatt gatt;
+    private NotificationManager nm;
+
+    /** 当前物理连接状态：true=已连上目标设备 */
+    private volatile boolean connected = false;
+    /** 是否曾经连上过（冷启动首次断开不触发上锁） */
+    private volatile boolean everConnected = false;
+    /** 当前状态开始的时间戳（elapsedRealtime），用于「稳定 N 秒」判定 */
+    private volatile long stateSinceAt = 0L;
+    /** 靠近/离开是否已就当前状态触发过判定，防同一状态反复触发 */
+    private volatile boolean presentFired = false;
+    private volatile boolean absentFired = false;
+    /** 最近一次判定动作时间，强制间隔闸门 */
+    private volatile long lastActionAt = 0L;
+    /** 上次发起连接的时间，用于断开后定时重连 */
+    private volatile long lastConnectAt = 0L;
+
+    private volatile String note = "初始化";
+
+    private final BluetoothGattCallback gattCb = new BluetoothGattCallback() {
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            main.post(() -> {
+                if (stopped) return;
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    if (!connected) {
+                        connected = true;
+                        everConnected = true;
+                        stateSinceAt = android.os.SystemClock.elapsedRealtime();
+                        presentFired = false;
+                        absentFired = false;
+                        note = "已连接目标设备，稳定计时中";
+                        Log.i(TAG, "【GATT】已连接目标设备，开始稳定计时");
+                        try { g.discoverServices(); } catch (Exception ignored) { }
+                    }
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (connected) {
+                        connected = false;
+                        stateSinceAt = android.os.SystemClock.elapsedRealtime();
+                        presentFired = false;
+                        absentFired = false;
+                        note = "与目标设备断开，稳定计时中";
+                        Log.i(TAG, "【GATT】与目标设备断开，开始稳定计时");
+                    }
+                    try { g.close(); } catch (Exception ignored) { }
+                    if (gatt == g) gatt = null;
+                    // autoConnect=false，断开后由 tick 定时重连
+                }
+                refreshNotification();
+            });
+        }
+    };
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (stopped) return;
+            try {
+                long now = android.os.SystemClock.elapsedRealtime();
+                String mac = Prefs.btMac(getApplicationContext());
+
+                // 未选择设备：停服
+                if (mac == null || mac.isEmpty()) {
+                    note = "未选择目标设备，请在 BLE 设置里扫描选择";
+                    refreshNotification();
+                } else {
+                    // 断开后定时重连（连着时不重复发起）。连接发起后长时间无回调时
+                    // gatt 可能非空却一直没连上——先清理旧对象再重连，避免永久卡死。
+                    if (!connected && now - lastConnectAt >= RECONNECT_MS) {
+                        if (gatt != null) {
+                            try { gatt.close(); } catch (Exception ignored) { }
+                            gatt = null;
+                        }
+                        connectDevice(mac);
+                    }
+
+                    long stableMs = now - stateSinceAt;
+                    int connectSec = Prefs.gattConnectSec(getApplicationContext());
+                    int disconnectSec = Prefs.gattDisconnectSec(getApplicationContext());
+                    int intervalMs = Prefs.gattIntervalSec(getApplicationContext()) * 1000;
+
+                    boolean intervalOk = (lastActionAt == 0L) || (now - lastActionAt >= intervalMs);
+
+                    if (connected && !presentFired && stableMs >= connectSec * 1000L) {
+                        if (intervalOk) {
+                            presentFired = true;
+                            lastActionAt = now;
+                            note = "稳定连接已达 " + connectSec + " 秒，判定靠近";
+                            Log.i(TAG, "【GATT】稳定连接 " + stableMs + "ms ≥ " + connectSec + "s，判靠近");
+                            triggerPresent();
+                        } else {
+                            note = "靠近条件满足但处于 " + Prefs.gattIntervalSec(getApplicationContext()) + " 秒操作间隔内，等待";
+                        }
+                    } else if (!connected && everConnected && !absentFired && stableMs >= disconnectSec * 1000L) {
+                        if (intervalOk) {
+                            absentFired = true;
+                            lastActionAt = now;
+                            note = "稳定断开已达 " + disconnectSec + " 秒，判定离开";
+                            Log.i(TAG, "【GATT】稳定断开 " + stableMs + "ms ≥ " + disconnectSec + "s，判离开");
+                            triggerAbsent();
+                        } else {
+                            note = "离开条件满足但处于 " + Prefs.gattIntervalSec(getApplicationContext()) + " 秒操作间隔内，等待";
+                        }
+                    }
+                }
+                refreshNotification();
+            } catch (Exception e) {
+                Log.w(TAG, "【GATT】tick 异常：" + e.getMessage());
+            }
+            main.postDelayed(this, TICK_MS);
+        }
+    };
+
+    private void connectDevice(String mac) {
+        lastConnectAt = android.os.SystemClock.elapsedRealtime();
+        try {
+            if (adapter == null) adapter = BluetoothAdapter.getDefaultAdapter();
+            if (adapter == null) { note = "无蓝牙适配器"; return; }
+            BluetoothDevice dev = adapter.getRemoteDevice(mac);
+            if (Build.VERSION.SDK_INT >= 26) {
+                gatt = dev.connectGatt(getApplicationContext(), false, gattCb,
+                        BluetoothDevice.TRANSPORT_LE);
+            } else {
+                gatt = dev.connectGatt(getApplicationContext(), false, gattCb);
+            }
+            note = "正在连接目标设备…";
+            Log.i(TAG, "【GATT】发起连接 " + mac);
+        } catch (SecurityException se) {
+            note = "缺少蓝牙连接权限";
+            Log.w(TAG, "【GATT】连接被拒（权限）：" + se.getMessage());
+        } catch (Exception e) {
+            note = "连接发起失败：" + e.getMessage();
+            Log.w(TAG, "【GATT】连接发起失败：" + e.getMessage());
+        }
+    }
+
+    /** 靠近判定：复用 BLE 靠近逻辑（实时查车况、行驶中跳过、解锁闩锁） */
+    private void triggerPresent() {
+        CarActions.onBlePresent(getApplicationContext(), (ok, msg) -> {
+            CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+            note = "靠近判定：" + msg;
+        });
+    }
+
+    /** 离开判定：复用 BLE 离开逻辑（实时查车况、绝不盲锁） */
+    private void triggerAbsent() {
+        CarActions.onBleAbsent(getApplicationContext(), (ok, msg) -> {
+            CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
+            note = "离开判定：" + msg;
+        });
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        createChannel();
+        adapter = BluetoothAdapter.getDefaultAdapter();
+        stopped = false;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            Log.i(TAG, "【GATT】收到停止指令");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        // 前台服务：5 秒内必须调用
+        try { startForeground(NOTIF_ID, buildNotification()); }
+        catch (Exception e) { Log.w(TAG, "【GATT】前台启动失败：" + e.getMessage()); }
+
+        if (stopped) {
+            // 从停止状态恢复：重新初始化
+            stopped = false;
+            stateSinceAt = android.os.SystemClock.elapsedRealtime();
+            everConnected = false;
+            presentFired = false;
+            absentFired = false;
+            lastActionAt = 0L;
+            lastConnectAt = 0L;
+        }
+        main.removeCallbacks(tick);
+        main.post(tick);
+        Log.i(TAG, "【GATT】服务启动");
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopped = true;
+        main.removeCallbacks(tick);
+        if (gatt != null) {
+            try { gatt.close(); } catch (Exception ignored) { }
+            gatt = null;
+        }
+        connected = false;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
+                    "GATT 连接判定", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("GATT 主动连接设备自动控车状态");
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void refreshNotification() {
+        try { nm.notify(NOTIF_ID, buildNotification()); } catch (Exception ignored) { }
+    }
+
+    private Notification buildNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+        String title = "GATT 连接判定 · " + (connected ? "设备已连接" : "设备已断开");
+        String text = note + "\n" + (Prefs.btName(getApplicationContext()));
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            b = new Notification.Builder(this, CHANNEL_ID);
+        } else {
+            b = new Notification.Builder(this);
+        }
+        return b.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build();
+    }
+}

@@ -82,6 +82,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- v1.9.52：GATT 连接判定前台服务（主动连接指定设备，与 BLE 扫描互斥） -->
+        <service
+            android:name=".GattConnectService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- 桌面一键启动长任务：从广播移到前台服务，避免广播 ANR -->
         <service
             android:name=".ActionService"

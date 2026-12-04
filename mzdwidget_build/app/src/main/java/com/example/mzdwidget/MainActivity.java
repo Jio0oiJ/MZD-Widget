@@ -33,6 +33,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.net.Uri;
@@ -78,6 +79,9 @@ public class MainActivity extends Activity {
         }
     };
     private CheckBox cbBtEnable, cbWearEnable, cbSoundEnable;
+    private CheckBox cbGattEnable, cbGattEnableBle; // v1.9.52：两处 GATT 开关（独立页 / BLE 页）同步
+    private TextView tvGattDevice, tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec;
+    private boolean suppressGattToggle = false; // 两开关同步 / 互斥回弹时屏蔽回调
     private Spinner spUnlockSound, spLockSound;
     private TextView tvUnlockSound, tvLockSound;
     private boolean soundSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected 回调
@@ -333,6 +337,13 @@ public class MainActivity extends Activity {
             }
             Prefs.setBtEnabled(this, checked);
             if (checked) {
+                // v1.9.52 互斥：开 BLE 扫描则关闭 GATT 判定
+                if (Prefs.gattEnabled(this)) {
+                    Prefs.setGattEnabled(this, false);
+                    syncGattSwitches(false);
+                    stopGattService();
+                    logMsg("已关闭 GATT 连接判定（与 BLE 扫描互斥）");
+                }
                 Prefs.setBleUnlockLatched(this, false); // 用户主动开启：重置解锁闩锁
                 startBleScanService();
             } else {
@@ -366,7 +377,142 @@ public class MainActivity extends Activity {
         if (Prefs.wearEnabled(this)) startWearRelayService();
 
         setupSound();
+        setupGatt();
         setupNavigation();
+    }
+
+    /* ==================== v1.9.52：GATT 连接判定设置 ==================== */
+
+    private void setupGatt() {
+        cbGattEnable = findViewById(R.id.cb_gatt_enable);
+        cbGattEnableBle = findViewById(R.id.cb_gatt_enable_ble);
+        tvGattDevice = findViewById(R.id.tv_gatt_device);
+        tvGattConnectSec = findViewById(R.id.tv_gatt_connect_sec);
+        tvGattDisconnectSec = findViewById(R.id.tv_gatt_disconnect_sec);
+        tvGattIntervalSec = findViewById(R.id.tv_gatt_interval_sec);
+
+        refreshGattDeviceText();
+        refreshGattSwitches();
+        setupGattSlider(R.id.sb_gatt_connect, R.id.tv_gatt_connect_sec,
+                Prefs.gattConnectSec(this), 1, 30, "秒", v -> {
+                    Prefs.setGattConnectSec(this, v);
+                    ((TextView) findViewById(R.id.tv_gatt_connect_sec)).setText(v + " 秒");
+                });
+        setupGattSlider(R.id.sb_gatt_disconnect, R.id.tv_gatt_disconnect_sec,
+                Prefs.gattDisconnectSec(this), 1, 60, "秒", v -> {
+                    Prefs.setGattDisconnectSec(this, v);
+                    ((TextView) findViewById(R.id.tv_gatt_disconnect_sec)).setText(v + " 秒");
+                });
+        setupGattSlider(R.id.sb_gatt_interval, R.id.tv_gatt_interval_sec,
+                Prefs.gattIntervalSec(this), 10, 300, "秒", v -> {
+                    Prefs.setGattIntervalSec(this, v);
+                    ((TextView) findViewById(R.id.tv_gatt_interval_sec)).setText(v + " 秒");
+                });
+
+        cbGattEnable.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
+        cbGattEnableBle.setOnCheckedChangeListener((v, checked) -> onGattSwitchChanged(checked));
+    }
+
+    /** SeekBar progress = 值 - min，读取/展示统一换算 */
+    private void setupGattSlider(int sbId, int tvId, int current, int min, int max,
+                                 String unit, GattSeekCb cb) {
+        SeekBar sb = findViewById(sbId);
+        sb.setMax(max - min);
+        sb.setProgress(current - min);
+        ((TextView) findViewById(tvId)).setText(current + " " + unit);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int val = progress + min;
+                ((TextView) findViewById(tvId)).setText(val + " " + unit);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int val = s.getProgress() + min;
+                ((TextView) findViewById(tvId)).setText(val + " " + unit);
+                cb.onValue(val);
+                logMsg("GATT 判定参数已更新");
+            }
+        });
+    }
+
+    private interface GattSeekCb { void onValue(int v); }
+
+    /** GATT 开关变更（两处入口共用）：开→关 BLE 扫描；关→停 GATT 服务 */
+    private void onGattSwitchChanged(boolean checked) {
+        if (suppressGattToggle) return;
+        if (checked && !hasBtPermission()) {
+            requestBtPermission();
+            suppressGattToggle = true;
+            cbGattEnable.setChecked(false);
+            cbGattEnableBle.setChecked(false);
+            suppressGattToggle = false;
+            return;
+        }
+        String mac = Prefs.btMac(this);
+        if (checked && (mac == null || mac.isEmpty())) {
+            suppressGattToggle = true;
+            cbGattEnable.setChecked(false);
+            cbGattEnableBle.setChecked(false);
+            suppressGattToggle = false;
+            logMsg("请先到 BLE 页扫描并选择一个蓝牙设备");
+            return;
+        }
+        Prefs.setGattEnabled(this, checked);
+        syncGattSwitches(checked);
+        if (checked) {
+            // 互斥：关闭 BLE 扫描
+            if (Prefs.btEnabled(this)) {
+                suppressBtToggle = true;
+                cbBtEnable.setChecked(false);
+                suppressBtToggle = false;
+                Prefs.setBtEnabled(this, false);
+                stopBleScanService();
+                logMsg("已关闭 BLE 扫描（GATT 与 BLE 扫描互斥）");
+            }
+            Prefs.setBleUnlockLatched(this, false);
+            startGattService();
+            logMsg("GATT 连接判定已开启（连接后实时查车况、行驶中不操作）");
+        } else {
+            stopGattService();
+            logMsg("GATT 连接判定已关闭");
+        }
+    }
+
+    private void syncGattSwitches(boolean checked) {
+        suppressGattToggle = true;
+        cbGattEnable.setChecked(checked);
+        cbGattEnableBle.setChecked(checked);
+        suppressGattToggle = false;
+    }
+
+    private void refreshGattSwitches() {
+        syncGattSwitches(Prefs.gattEnabled(this));
+    }
+
+    private void refreshGattDeviceText() {
+        String name = Prefs.btName(this);
+        String mac = Prefs.btMac(this);
+        tvGattDevice.setText("当前设备：" + (name == null || name.isEmpty()
+                ? (mac == null || mac.isEmpty() ? "未选择（请在 BLE 页扫描选择）" : mac)
+                : name + " (" + mac + ")"));
+    }
+
+    private void startGattService() {
+        try {
+            Intent i = new Intent(this, GattConnectService.class);
+            i.setAction(GattConnectService.ACTION_START);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+        } catch (Exception e) { logMsg("无法启动 GATT 服务：" + e.getMessage()); }
+    }
+
+    private void stopGattService() {
+        try {
+            Intent i = new Intent(this, GattConnectService.class);
+            i.setAction(GattConnectService.ACTION_STOP);
+            startService(i);
+        } catch (Exception ignored) { }
     }
 
     /* ==================== v1.9.51：首页 → 二级设置页导航 ==================== */
@@ -381,15 +527,15 @@ public class MainActivity extends Activity {
         navBar = findViewById(R.id.nav_bar);
         navPageIds = new int[]{
                 R.id.page_appearance, R.id.page_account, R.id.page_ble,
-                R.id.page_wear, R.id.page_sound, R.id.page_advanced
+                R.id.page_wear, R.id.page_gatt, R.id.page_sound, R.id.page_advanced
         };
         int[] entryIds = {
                 R.id.btn_go_appearance, R.id.btn_go_account, R.id.btn_go_ble,
-                R.id.btn_go_wear, R.id.btn_go_sound, R.id.btn_go_advanced
+                R.id.btn_go_wear, R.id.btn_go_gatt, R.id.btn_go_sound, R.id.btn_go_advanced
         };
         String[] titles = {
                 "桌面组件外观", "账号与凭证", "BLE 自动控车",
-                "手环遥控", "提示音", "保活与日志"
+                "手环遥控", "GATT 连接判定", "提示音", "保活与日志"
         };
         for (int i = 0; i < entryIds.length; i++) {
             final int idx = i;
@@ -842,11 +988,18 @@ public class MainActivity extends Activity {
     private void applyPickedDevice(String mac, String name) {
         Prefs.saveBtDevice(this, mac, name == null ? "" : name);
         refreshBtDeviceText();
+        if (tvGattDevice != null) refreshGattDeviceText();
         logMsg("已选择：" + (name == null || name.isEmpty() ? mac : name));
         if (Prefs.btEnabled(this)) {
             Prefs.setBleUnlockLatched(this, false);
             stopBleScanService();
             startBleScanService();
+        }
+        // v1.9.52：GATT 模式下换设备需重启连接
+        if (Prefs.gattEnabled(this)) {
+            Prefs.setBleUnlockLatched(this, false);
+            stopGattService();
+            startGattService();
         }
     }
 

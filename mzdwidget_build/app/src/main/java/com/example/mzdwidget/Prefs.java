@@ -22,6 +22,11 @@ public final class Prefs {
     private static final String K_SOUND_ENABLED = "sound_enabled";     // v1.9.50：提示音总开关（默认开）
     private static final String K_UNLOCK_SOUND = "unlock_sound";       // v1.9.50：解锁音效（"0".."5" 内置 / content URI 自定义）
     private static final String K_LOCK_SOUND = "lock_sound";           // v1.9.50：上锁音效
+    // v1.9.52：GATT 连接判定（与 BLE 扫描互斥，共用同一台已选设备）
+    private static final String K_GATT_ENABLED = "gatt_enabled";       // 总开关（默认关）
+    private static final String K_GATT_CONNECT_SEC = "gatt_connect_sec";   // 稳定连接多久判靠近（默认3秒）
+    private static final String K_GATT_DISCONNECT_SEC = "gatt_disconnect_sec"; // 稳定断开多久判离开（默认5秒）
+    private static final String K_GATT_INTERVAL_SEC = "gatt_interval_sec"; // 两次判定操作最小间隔（默认60秒）
 
     // 外观设置（独立 prefs，清凭证时不影响）
     private static final String K_BRAND_TEXT = "brand_text";
@@ -120,6 +125,45 @@ public final class Prefs {
         btPrefs(c).edit().putBoolean(K_WEAR_ENABLED, enabled).apply();
     }
     public static boolean wearEnabled(Context c) { return btPrefs(c).getBoolean(K_WEAR_ENABLED, false); }
+
+    /* ===== v1.9.52：GATT 连接判定（与 BLE 扫描互斥，共用 bt_mac 指定的设备） ===== */
+    public static void setGattEnabled(Context c, boolean enabled) {
+        btPrefs(c).edit().putBoolean(K_GATT_ENABLED, enabled).apply();
+    }
+    public static boolean gattEnabled(Context c) { return btPrefs(c).getBoolean(K_GATT_ENABLED, false); }
+
+    /** 稳定连接多少秒判定「靠近」（触发解锁判定），默认 3 秒，可调 1~30 */
+    public static int gattConnectSec(Context c) {
+        int v = btPrefs(c).getInt(K_GATT_CONNECT_SEC, 3);
+        return (v < 1 || v > 30) ? 3 : v;
+    }
+    public static void setGattConnectSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_GATT_CONNECT_SEC, clamp(sec, 1, 30, 3)).apply();
+    }
+
+    /** 稳定断开多少秒判定「离开」（触发上锁判定），默认 5 秒，可调 1~60 */
+    public static int gattDisconnectSec(Context c) {
+        int v = btPrefs(c).getInt(K_GATT_DISCONNECT_SEC, 5);
+        return (v < 1 || v > 60) ? 5 : v;
+    }
+    public static void setGattDisconnectSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_GATT_DISCONNECT_SEC, clamp(sec, 1, 60, 5)).apply();
+    }
+
+    /** 两次 GATT 判定操作之间的强制最小间隔，默认 60 秒，可调 10~300 */
+    public static int gattIntervalSec(Context c) {
+        int v = btPrefs(c).getInt(K_GATT_INTERVAL_SEC, 60);
+        return (v < 10 || v > 300) ? 60 : v;
+    }
+    public static void setGattIntervalSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_GATT_INTERVAL_SEC, clamp(sec, 10, 300, 60)).apply();
+    }
+
+    private static int clamp(int v, int min, int max, int def) {
+        if (v < min) return min;
+        if (v > max) return max;
+        return v == 0 ? def : v;
+    }
 
     /* ===== v1.9.50：解锁/上锁提示音设置（独立存储，清凭证不重置；低电压报警不受影响） ===== */
     /** 总开关默认开，保持 v1.9.49 之前"解锁一声/上锁两声"的既有行为。 */
