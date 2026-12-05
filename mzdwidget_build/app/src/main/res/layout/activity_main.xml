@@ -450,6 +450,16 @@
                     android:text="连着 WiFi 视为人在室内：暂停 BLE 扫描与 GATT 连接/重连等全部蓝牙调用；断开 WiFi 后自动恢复所选方案。关闭本项则蓝牙不再受 WiFi 影响。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="4dp" />
 
+                <!-- ===== v1.9.59：自动上锁双按，BLE/GATT 两套方案共用 ===== -->
+                <CheckBox android:id="@+id/cb_bt_lock_twice"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="自动上锁时模拟连按两下锁车键" android:textSize="14sp"
+                    android:textColor="#444444" android:layout_marginTop="12dp" />
+                <TextView
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="开启后：每次蓝牙判定离开发出第一下锁车指令，间隔 2 秒再补发一次。仅作用于 BLE/GATT 自动上锁；手动上锁与一键启动不受影响。默认关闭。"
+                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="2dp" />
+
                 <!-- ==================== BLE 方案：拖动阈值 ==================== -->
                 <LinearLayout android:id="@+id/section_ble"
                     android:layout_width="match_parent" android:layout_height="wrap_content"

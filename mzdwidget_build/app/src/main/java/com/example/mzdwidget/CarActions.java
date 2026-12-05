@@ -83,6 +83,32 @@ public final class CarActions {
         send(c, Api.CMD_LOCK, -1, reason);
     }
 
+    /** v1.9.59：自动上锁专用——开启「双按锁车」时，第一下成功后隔 2 秒补发一次锁车指令。
+     *  仅 BLE 离开 / GATT 断开调用，手动按钮与一键启动预锁车不受影响。
+     *  第二下失败不推翻本次判定（第一下已成功落锁），只记日志，避免触发重复上锁循环。 */
+    private static void lockAuto(Context c, String reason, int expectedMode) throws Exception {
+        lock(c, reason);
+        if (!Prefs.btLockTwice(c)) return;
+        try {
+            Thread.sleep(2000L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            CtrlLog.w(TAG, "【双按锁车】等待间隔被中断，跳过第二下：" + reason);
+            return;
+        }
+        // 等待期间退出登录、关闭自动控车或切换方案：第二下不再发，避免旧方案残留线程误动作
+        if (!Prefs.isLoggedIn(c) || Prefs.autoMode(c) != expectedMode
+                || !BtWifiGuard.bluetoothAllowed(c)) {
+            CtrlLog.w(TAG, "【双按锁车】等待期间凭证/方案已变化，跳过第二下：" + reason);
+            return;
+        }
+        try {
+            lock(c, reason + "（双按第二下）");
+        } catch (Exception e) {
+            CtrlLog.w(TAG, "【双按锁车】第二下发送失败（第一下已成功，本次仍判成功）：" + shortErr(e));
+        }
+    }
+
     /**
      * 一键启动：状态确认式三步流程（v1.8，取代旧的固定 15 秒盲等）。
      *
@@ -390,7 +416,7 @@ public final class CarActions {
                 return; // 没发锁车命令 → 闩锁保持
             }
             // 走到这里必然是 unlocked==true 且 started==false：车门开着、发动机明确未启动，安全上锁。
-            lock(c, "BLE 离开：判定离开自动上锁");
+            lockAuto(c, "BLE 离开：判定离开自动上锁", 1);
             Prefs.setBleUnlockLatched(c, false); // 成功发出锁车命令，复位闩锁
             needRefresh = true;
             if (cb != null) cb.onResult(true, "蓝牙设备已离开且车辆未启动，已自动上锁");
@@ -483,7 +509,7 @@ public final class CarActions {
                 if (cb != null) cb.onResult(true, "发动机状态未知，跳过 GATT 自动上锁（保持现状）");
                 return;
             }
-            lock(c, "GATT 稳定断开：判定离开自动上锁");
+            lockAuto(c, "GATT 稳定断开：判定离开自动上锁", 2);
             Prefs.setGattUnlockLatched(c, false);
             needRefresh = true;
             if (cb != null) cb.onResult(true, "GATT 稳定断开且车辆未启动，已自动上锁");

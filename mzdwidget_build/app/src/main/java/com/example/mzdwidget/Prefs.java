@@ -19,6 +19,8 @@ public final class Prefs {
     private static final String K_AUTO_MODE = "auto_mode";
     // v1.9.57：WiFi 下禁用蓝牙节电（默认开）。连 WiFi 视为在室内，全局暂停 BLE 扫描/GATT 连接重连。
     private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
+    // v1.9.59：自动上锁时模拟连按两下锁车键（第一下成功后隔 2 秒补发一次），默认关
+    private static final String K_BT_LOCK_TWICE = "bt_lock_twice";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
     private static final String K_BT_LOCK_RSSI = "bt_lock_rssi_threshold"; // v1.9.22 BLE 上锁信号阈值（dBm，负整数，独立滞回）
@@ -168,6 +170,14 @@ public final class Prefs {
     }
     public static void setBtWifiSaveEnabled(Context c, boolean enabled) {
         sp(c).edit().putBoolean(K_BT_WIFI_SAVE, enabled).apply();
+    }
+
+    /* ===== v1.9.59：自动上锁双按（BLE/GATT 两套方案共用，默认关） ===== */
+    public static boolean btLockTwice(Context c) {
+        return btPrefs(c).getBoolean(K_BT_LOCK_TWICE, false);
+    }
+    public static void setBtLockTwice(Context c, boolean enabled) {
+        btPrefs(c).edit().putBoolean(K_BT_LOCK_TWICE, enabled).apply();
     }
 
     /** v1.9.25：手环遥控开关，默认关闭，需用户主动开启 */

@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
             logMsg("【手环诊断】" + (text == null ? "无结果" : text));
         }
     };
-    private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave;
+    private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave, cbBtLockTwice;
     private Spinner spBtMode, spUnlockSound, spLockSound;
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
     private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
@@ -319,6 +319,16 @@ public class MainActivity extends Activity {
             logMsg(checked
                     ? "WiFi 节电已开启：连 WiFi 暂停 BLE/GATT 全部蓝牙调用，断开后自动恢复"
                     : "WiFi 节电已关闭：蓝牙自动控车不再受 WiFi 影响");
+        });
+
+        // v1.9.59：自动上锁双按开关（BLE/GATT 共用，即时生效，无需重启服务）
+        cbBtLockTwice = findViewById(R.id.cb_bt_lock_twice);
+        cbBtLockTwice.setChecked(Prefs.btLockTwice(this));
+        cbBtLockTwice.setOnCheckedChangeListener((v, checked) -> {
+            Prefs.setBtLockTwice(this, checked);
+            logMsg(checked
+                    ? "自动上锁双按已开启：每次 BLE/GATT 判定离开，第一下锁车后隔 2 秒补发一次"
+                    : "自动上锁双按已关闭：每次自动上锁只发一次锁车指令");
         });
 
         btnPickBt.setOnClickListener(v -> {
