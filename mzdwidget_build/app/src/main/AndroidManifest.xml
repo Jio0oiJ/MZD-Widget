@@ -114,6 +114,18 @@
                 android:resource="@xml/accessibility_config" />
         </service>
 
+        <!-- v1.9.60：无障碍权限 Root 找回守护，定时唤醒 + 开机/应用更新触发 -->
+        <receiver
+            android:name=".A11yWatchdogReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.mzdwidget.A11Y_WATCHDOG" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- 开机后若开关仍打开，自动恢复 BLE 扫描 -->
         <receiver
             android:name=".BleBootReceiver"

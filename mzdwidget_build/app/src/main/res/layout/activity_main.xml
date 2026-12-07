@@ -654,6 +654,21 @@
                     android:text="可选：开启后仅用于保活（不读屏幕、不模拟点击）。部分机型后台会杀进程，开启可减少被回收；不想授权可忽略，前台服务本身已在保活。"
                     android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="4dp" />
 
+                <!-- ===== v1.9.60：Root 找回无障碍权限 ===== -->
+                <CheckBox android:id="@+id/cb_a11y_root"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Root 找回无障碍权限（自动保活）" android:textSize="14sp"
+                    android:textColor="#444444" android:layout_marginTop="14dp" />
+                <TextView
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="需设备已 Root 且已授权本 App。每 10 分钟检查一次，权限被清掉时自动写回；仅对你曾手动授权过无障碍的设备生效。强行停止 App 后系统不再唤醒，需重新打开 App 或重启。"
+                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="2dp" />
+                <Button android:id="@+id/btn_a11y_restore"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="立即检查并找回" android:textSize="13sp"
+                    android:backgroundTint="#607080" android:textColor="#FFFFFF"
+                    android:layout_marginTop="6dp" />
+
                 <View android:layout_width="match_parent" android:layout_height="1dp"
                     android:background="#E0E0E0" android:layout_marginTop="20dp" android:layout_marginBottom="18dp" />
 

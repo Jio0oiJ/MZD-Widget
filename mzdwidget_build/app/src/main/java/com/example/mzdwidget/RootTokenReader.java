@@ -234,6 +234,11 @@ public final class RootTokenReader {
     private static boolean notEmpty(String s) { return s != null && !s.isEmpty(); }
     private static String nullToEmpty(String s) { return s == null ? "" : s; }
 
+    /** v1.9.60：通用 su 执行入口（供 Root 找回无障碍等运维操作复用同一超时/双流口径） */
+    public static String exec(String script) throws Exception {
+        return runSu(null, script);
+    }
+
     /** 启动 su（可带 -mm 等参数），通过 stdin 写命令，读取 stdout */
     private static String runSu(String flag, String script) throws Exception {
         ProcessBuilder pb = (flag == null) ? new ProcessBuilder("su") : new ProcessBuilder("su", flag);

@@ -21,6 +21,9 @@ public final class Prefs {
     private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
     // v1.9.59：自动上锁时模拟连按两下锁车键（第一下成功后隔 2 秒补发一次），默认关
     private static final String K_BT_LOCK_TWICE = "bt_lock_twice";
+    // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
+    private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
+    private static final String K_A11Y_EVER_ON = "a11y_ever_on";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
     private static final String K_BT_LOCK_RSSI = "bt_lock_rssi_threshold"; // v1.9.22 BLE 上锁信号阈值（dBm，负整数，独立滞回）
@@ -178,6 +181,21 @@ public final class Prefs {
     }
     public static void setBtLockTwice(Context c, boolean enabled) {
         btPrefs(c).edit().putBoolean(K_BT_LOCK_TWICE, enabled).apply();
+    }
+
+    /* ===== v1.9.60：Root 找回无障碍权限（清凭证不重置） ===== */
+    public static boolean a11yRootKeep(Context c) {
+        return btPrefs(c).getBoolean(K_A11Y_ROOT_KEEP, true);
+    }
+    public static void setA11yRootKeep(Context c, boolean enabled) {
+        btPrefs(c).edit().putBoolean(K_A11Y_ROOT_KEEP, enabled).apply();
+    }
+    /** 用户曾经手动授权过无障碍：只有置位后 Root 找回才会动作，不替用户擅自授权 */
+    public static boolean a11yEverOn(Context c) {
+        return btPrefs(c).getBoolean(K_A11Y_EVER_ON, false);
+    }
+    public static void setA11yEverOn(Context c, boolean on) {
+        btPrefs(c).edit().putBoolean(K_A11Y_EVER_ON, on).apply();
     }
 
     /** v1.9.25：手环遥控开关，默认关闭，需用户主动开启 */

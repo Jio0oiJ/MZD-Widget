@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
             logMsg("【手环诊断】" + (text == null ? "无结果" : text));
         }
     };
-    private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave, cbBtLockTwice;
+    private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave, cbBtLockTwice, cbA11yRoot;
     private Spinner spBtMode, spUnlockSound, spLockSound;
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
     private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
@@ -171,6 +171,7 @@ public class MainActivity extends Activity {
         btnPickBt = findViewById(R.id.btn_pick_bt);
         btnAccessibility = findViewById(R.id.btn_accessibility);
         btnWearDiag = findViewById(R.id.btn_wear_diag);
+        cbA11yRoot = findViewById(R.id.cb_a11y_root);
         refreshAccessibilityButton();
         btnAccessibility.setOnClickListener(v -> {
             new AlertDialog.Builder(MainActivity.this)
@@ -185,6 +186,28 @@ public class MainActivity extends Activity {
                     })
                     .setNegativeButton("取消", null)
                     .show();
+        });
+        // v1.9.60：Root 找回开关 + 立即找回（su 走后台线程，避免卡 UI）
+        cbA11yRoot.setChecked(Prefs.a11yRootKeep(this));
+        cbA11yRoot.setOnCheckedChangeListener((v, checked) -> {
+            Prefs.setA11yRootKeep(this, checked);
+            if (checked) {
+                A11yWatchdogReceiver.schedule(this);
+                logMsg("Root 找回已开启：每 10 分钟检查无障碍权限，丢失时自动写回");
+            } else {
+                A11yWatchdogReceiver.cancel(this);
+                logMsg("Root 找回已关闭：不再自动写回无障碍权限");
+            }
+        });
+        findViewById(R.id.btn_a11y_restore).setOnClickListener(v -> {
+            logMsg("【Root找回】开始检查…");
+            new Thread(() -> {
+                String r = A11yRootKeeper.restore(getApplicationContext());
+                runOnUiThread(() -> {
+                    logMsg("【Root找回】" + r);
+                    refreshAccessibilityButton();
+                });
+            }, "mzd-a11y-manual").start();
         });
         tvBtDevice = findViewById(R.id.tv_bt_device);
         tvBleDiag = findViewById(R.id.tv_ble_diag);
@@ -769,6 +792,8 @@ public class MainActivity extends Activity {
     private void refreshAccessibilityButton() {
         if (btnAccessibility == null) return;
         boolean on = MzdAccessibilityService.isEnabled(this);
+        // v1.9.60：前台检测到授权即记「曾授权」，Root 找回才允许动作
+        if (on) Prefs.setA11yEverOn(this, true);
         btnAccessibility.setText(on ? "无障碍保活：已开启（点击去关闭）" : "无障碍保活：未开启（点击去授权，可选）");
         btnAccessibility.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
                 on ? 0xFF1B8A5A : 0xFF607080));
@@ -783,6 +808,8 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refreshAccessibilityButton();
+        cbA11yRoot.setChecked(Prefs.a11yRootKeep(this));
+        A11yWatchdogReceiver.schedule(this); // v1.9.60：回前台补排守护闹钟，防 ROM 清掉
         refreshBtWifiState();
         BtWifiGuard.apply(this); // 回前台复核一次，防后台网络回调漏送
         try {

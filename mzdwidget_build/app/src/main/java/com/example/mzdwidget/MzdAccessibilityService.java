@@ -42,6 +42,9 @@ public class MzdAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         Log.i(TAG, "无障碍保活已连接（仅保活，不读屏幕/不点击）");
+        // v1.9.60：记下「用户确曾授权过」，Root 找回只对此类设备生效；同时补排守护闹钟
+        Prefs.setA11yEverOn(getApplicationContext(), true);
+        A11yWatchdogReceiver.schedule(getApplicationContext());
         main.removeCallbacks(recheck);
         main.postDelayed(recheck, RECHECK_MS);
     }
