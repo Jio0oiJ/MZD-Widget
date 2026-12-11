@@ -23,11 +23,13 @@ public final class CtrlLog {
 
     private CtrlLog() {}
 
-    public static void i(String tag, String msg) { write("i", tag, msg); }
-    public static void w(String tag, String msg) { write("w", tag, msg); }
-    public static void e(String tag, String msg) { write("e", tag, msg); }
+    public static void i(String tag, String msg) { write("i", tag, msg, false); }
+    public static void w(String tag, String msg) { write("w", tag, msg, false); }
+    public static void e(String tag, String msg) { write("e", tag, msg, false); }
+    /** 崩溃专用：同步 commit 落盘，进程随即死亡也不能丢日志 */
+    public static void fatal(String tag, String msg) { write("e", tag, msg, true); }
 
-    private static void write(String level, String tag, String msg) {
+    private static void write(String level, String tag, String msg, boolean sync) {
         if ("e".equals(level)) Log.e(tag, msg);
         else if ("w".equals(level)) Log.w(tag, msg);
         else Log.i(tag, msg);
@@ -51,7 +53,8 @@ public final class CtrlLog {
                 }
                 StringBuilder sb = new StringBuilder();
                 for (String s : lines) sb.append(s).append('\n');
-                sp.edit().putString(KEY_LINES, sb.toString()).apply();
+                android.content.SharedPreferences.Editor ed = sp.edit().putString(KEY_LINES, sb.toString());
+                if (sync) ed.commit(); else ed.apply();
             } catch (Throwable ignored) {
                 // 日志写失败绝不影响控车主流程
             }

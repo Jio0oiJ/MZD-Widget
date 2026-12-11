@@ -10,6 +10,8 @@ public final class MzdApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         app = getApplicationContext();
+        // v1.9.61：闪退诊断——异常同步落盘，下次打开可在指令日志里看到崩溃点
+        CrashLogger.install();
         // v1.9.57：全局 WiFi 节电闸门，唯一的网络状态监听入口；进程启动即按当前网络对齐 BLE/GATT 服务
         BtWifiGuard.init(app);
         // v1.9.60：进程启动即对齐无障碍 Root 找回守护（静态广播 + AlarmManager，与服务自身无关）
