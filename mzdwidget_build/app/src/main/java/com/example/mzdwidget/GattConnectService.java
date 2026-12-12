@@ -31,14 +31,14 @@ import android.util.Log;
  *   - 连上目标设备（STATE_CONNECTED）并稳定保持 N 秒（默认 3）→ 判「靠近」→
  *     CarActions.onGattPresent（实时查车况、行驶中跳过、GATT 独立闩锁）。
  *   - 断开（STATE_DISCONNECTED）并稳定保持 M 秒（默认 5）→ 判「离开」→
- *     CarActions.onGattAbsent（实时查车况、绝不盲锁）。
+ *     CarActions.onGattAbsent（v1.9.62 起达标即锁，不再判定车况）。
  *   - 任意两次判定动作之间强制最小间隔（默认 60 秒），防抖动/反复下发指令。
  *   - 冷启动/重连时的首次断开不触发上锁（须先连上过一次）；断开到重新连上的
  *     中间态只更新状态，不误判。
  *
- * 安全：所有动作经 GATT 专属阀门——操作前实时查车况（CarStateCache.refreshAndWait，
- * 绝不用旧缓存）、行驶中(engine started)一律跳过、车况不可用一律保守跳过；
- * 判定在后台线程执行（实时查车况是网络请求），回调回主线程更新状态与通知。
+ * 安全：靠近动作仍经 GATT 专属阀门实时查车况 + 行驶中跳过（解锁方向从严）；
+ * 离开动作 v1.9.62 起按用户要求达标即锁、不查车况（锁车方向安全）。
+ * 判定在后台线程执行，回调回主线程更新状态与通知。
  * 本服务只做「连接稳定时长 + 间隔闸门」，不做任何裸指令。
  */
 public class GattConnectService extends Service {
