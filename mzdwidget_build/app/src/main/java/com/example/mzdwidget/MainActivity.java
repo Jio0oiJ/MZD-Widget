@@ -378,6 +378,17 @@ public class MainActivity extends Activity {
                     : "自动上锁双按已关闭：每次自动上锁只发一次锁车指令");
         });
 
+        // v1.9.65：手动测试双按锁车（真实下发两次锁车指令，按当前滑块间隔）
+        findViewById(R.id.btn_bt_lock_twice_test).setOnClickListener(v -> {
+            if (!Prefs.isLoggedIn(this)) { logMsg("【双按测试】请先获取凭证"); return; }
+            int gap = Prefs.btLockTwiceMs(this);
+            if (CarActions.testDoubleLock(getApplicationContext())) {
+                logMsg("【双按测试】已发起：间隔 " + gap + " ms，结果见指令日志");
+            } else {
+                logMsg("【双按测试】正在执行或凭证无效，本次未发起");
+            }
+        });
+
         btnPickBt.setOnClickListener(v -> {
             if (!hasBtPermission()) { requestBtPermission(); return; }
             startBleDevicePicker();

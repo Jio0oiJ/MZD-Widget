@@ -15,6 +15,7 @@ public final class CarActions {
 
     private static final String TAG = "MZDCtrlLog";
     private static final AtomicBoolean SMART_RUNNING = new AtomicBoolean(false);
+    private static final AtomicBoolean DOUBLE_LOCK_TEST_RUNNING = new AtomicBoolean(false);
 
     /* ---------- 一键启动：状态确认式三步流程（v1.8） ---------- */
     /** 一键启动轮询节拍：3 秒（真实请求间隔由全局缓存硬节流保证） */
@@ -109,6 +110,49 @@ public final class CarActions {
         } catch (Exception e) {
             CtrlLog.w(TAG, "【双按锁车】第二下发送失败（第一下已成功，本次仍判成功）：" + shortErr(e));
         }
+    }
+
+    /** v1.9.65：手动测试双按锁车——按当前配置间隔真实下发两次锁车指令。
+     *  后台线程执行；带运行锁防止连点并发；不依赖 BLE/GATT 触发，也不受双按开关限制。 */
+    public static boolean testDoubleLock(Context c) {
+        if (!Prefs.isLoggedIn(c)) {
+            CtrlLog.w(TAG, "【双按测试】未登录，未发送任何指令");
+            return false;
+        }
+        if (!DOUBLE_LOCK_TEST_RUNNING.compareAndSet(false, true)) {
+            CtrlLog.w(TAG, "【双按测试】上一次测试仍在执行，本次忽略");
+            return false;
+        }
+        final Context app = c.getApplicationContext();
+        final int gapMs = Prefs.btLockTwiceMs(c);
+        CtrlLog.i(TAG, "【双按测试】开始：间隔 " + gapMs + "ms");
+        new Thread(() -> {
+            try {
+                try {
+                    lock(app, "【双按测试】第一下锁车");
+                    CtrlLog.i(TAG, "【双按测试】第一下发送成功，等待 " + gapMs + "ms");
+                } catch (Exception e) {
+                    CtrlLog.w(TAG, "【双按测试】第一下发送失败：" + shortErr(e));
+                    return;
+                }
+                try {
+                    Thread.sleep(gapMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    CtrlLog.w(TAG, "【双按测试】等待被中断，未发第二下");
+                    return;
+                }
+                try {
+                    lock(app, "【双按测试】第二下锁车");
+                    CtrlLog.i(TAG, "【双按测试】第二下发送成功，测试完成");
+                } catch (Exception e) {
+                    CtrlLog.w(TAG, "【双按测试】第二下发送失败：" + shortErr(e));
+                }
+            } finally {
+                DOUBLE_LOCK_TEST_RUNNING.set(false);
+            }
+        }, "mzd-double-lock-test").start();
+        return true;
     }
 
     /**
