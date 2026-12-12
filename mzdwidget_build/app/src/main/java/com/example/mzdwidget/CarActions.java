@@ -372,8 +372,8 @@ public final class CarActions {
     }
 
     /**
-     * BLE 连续扫不到目标设备：达到离开条件即上锁（v1.9.62 起不再判定车况）。
-     * 原「必须明确门未锁且未启动」的绝不盲锁闸已按用户要求移除，闩锁在发指令后复位。
+     * BLE 连续扫不到目标设备（v1.9.63）：达标即上锁，但发动机运行中/状态未知不锁。
+     * 只查 started：明确未启动(false)才锁，不再看门态 unlocked；查询失败/未知保守跳过待重试。
      */
     public static void onBleAbsent(Context c, Callback cb) {
         if (!Prefs.isLoggedIn(c)) {
@@ -382,14 +382,24 @@ public final class CarActions {
         }
         boolean needRefresh = false;
         try {
-            // v1.9.62 用户要求：BLE 离开判定达标即锁车，不再查询/判定当前车况。
-            // 原「必须明确 unlocked==true && started==false 才锁」的绝不盲锁闸已移除：
-            // 发动机在跑、车况查询失败、门本来就锁着，都会照发一次锁车指令。
-            // 锁车方向安全（不会把人困在车内），行驶中误锁仍可从车内开门。
+            Api.CarState s = CarStateCache.get(c).refreshAndWait(c);
+            if (statusUnavailable(s)) {
+                if (cb != null) cb.onResult(false, "车况查询失败，本次跳过待重试");
+                return;
+            }
+            if (s.started == null) {
+                if (cb != null) cb.onResult(false, "发动机状态未知，本次跳过待重试");
+                return;
+            }
+            if (Boolean.TRUE.equals(s.started)) {
+                if (cb != null) cb.onResult(true, "蓝牙设备已离开，但发动机已启动，保持现状");
+                return;
+            }
+            // started==false：明确熄火，达标即锁，不看门态
             lockAuto(c, "BLE 离开：判定离开自动上锁", 1);
             Prefs.setBleUnlockLatched(c, false); // 锁车指令已发出，复位闩锁
             needRefresh = true;
-            if (cb != null) cb.onResult(true, "蓝牙设备已离开，已自动上锁（不判定车况）");
+            if (cb != null) cb.onResult(true, "蓝牙设备已离开且发动机未启动，已自动上锁");
         } catch (Exception e) {
             if (cb != null) cb.onResult(false, "BLE 离开处理失败：" + shortErr(e));
         } finally {
@@ -453,7 +463,7 @@ public final class CarActions {
         }
     }
 
-    /** GATT 稳定断开判定离开即上锁（v1.9.62 起不判定车况） */
+    /** GATT 稳定断开判定离开：达标即上锁，但发动机运行中/状态未知不锁（v1.9.63） */
     public static void onGattAbsent(Context c, Callback cb) {
         if (!Prefs.isLoggedIn(c)) {
             if (cb != null) cb.onResult(false, "未登录，跳过 GATT 自动上锁");
@@ -461,13 +471,24 @@ public final class CarActions {
         }
         boolean needRefresh = false;
         try {
-            // v1.9.62 用户要求：GATT 稳定断开判定达标即锁车，不再查询/判定当前车况。
-            // 原「必须明确 unlocked==true && started==false 才锁」的绝不盲锁闸已移除，
-            // 与 BLE 版对称；锁车方向安全，行驶中误锁仍可从车内开门。
+            Api.CarState s = CarStateCache.get(c).refreshAndWait(c);
+            if (statusUnavailable(s)) {
+                if (cb != null) cb.onResult(false, "车况查询失败，本次跳过待重试");
+                return;
+            }
+            if (s.started == null) {
+                if (cb != null) cb.onResult(false, "发动机状态未知，本次跳过待重试");
+                return;
+            }
+            if (Boolean.TRUE.equals(s.started)) {
+                if (cb != null) cb.onResult(true, "GATT 已断开，但发动机已启动，保持现状");
+                return;
+            }
+            // started==false：明确熄火，达标即锁，不看门态
             lockAuto(c, "GATT 稳定断开：判定离开自动上锁", 2);
             Prefs.setGattUnlockLatched(c, false);
             needRefresh = true;
-            if (cb != null) cb.onResult(true, "GATT 已断开，已自动上锁（不判定车况）");
+            if (cb != null) cb.onResult(true, "GATT 已断开且发动机未启动，已自动上锁");
         } catch (Exception e) {
             if (cb != null) cb.onResult(false, "GATT 离开处理失败：" + shortErr(e));
         } finally {
