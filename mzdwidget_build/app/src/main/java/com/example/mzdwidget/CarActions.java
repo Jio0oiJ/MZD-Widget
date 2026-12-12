@@ -83,14 +83,16 @@ public final class CarActions {
         send(c, Api.CMD_LOCK, -1, reason);
     }
 
-    /** v1.9.59：自动上锁专用——开启「双按锁车」时，第一下成功后隔 2 秒补发一次锁车指令。
+    /** v1.9.59：自动上锁专用——开启「双按锁车」时，第一下成功后按设置间隔补发一次锁车指令。
+     *  v1.9.64：间隔改为 Prefs.btLockTwiceMs（1000~4000ms，默认 2000ms）。
      *  仅 BLE 离开 / GATT 断开调用，手动按钮与一键启动预锁车不受影响。
      *  第二下失败不推翻本次判定（第一下已成功落锁），只记日志，避免触发重复上锁循环。 */
     private static void lockAuto(Context c, String reason, int expectedMode) throws Exception {
         lock(c, reason);
         if (!Prefs.btLockTwice(c)) return;
+        long gapMs = Prefs.btLockTwiceMs(c);
         try {
-            Thread.sleep(2000L);
+            Thread.sleep(gapMs);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             CtrlLog.w(TAG, "【双按锁车】等待间隔被中断，跳过第二下：" + reason);

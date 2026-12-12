@@ -19,8 +19,10 @@ public final class Prefs {
     private static final String K_AUTO_MODE = "auto_mode";
     // v1.9.57：WiFi 下禁用蓝牙节电（默认开）。连 WiFi 视为在室内，全局暂停 BLE 扫描/GATT 连接重连。
     private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
-    // v1.9.59：自动上锁时模拟连按两下锁车键（第一下成功后隔 2 秒补发一次），默认关
+    // v1.9.59：自动上锁时模拟连按两下锁车键（默认关）
     private static final String K_BT_LOCK_TWICE = "bt_lock_twice";
+    // v1.9.64：双按锁车间隔（默认 2000ms，可调 1000~4000ms）
+    private static final String K_BT_LOCK_TWICE_MS = "bt_lock_twice_ms";
     // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
     private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
     private static final String K_A11Y_EVER_ON = "a11y_ever_on";
@@ -181,6 +183,15 @@ public final class Prefs {
     }
     public static void setBtLockTwice(Context c, boolean enabled) {
         btPrefs(c).edit().putBoolean(K_BT_LOCK_TWICE, enabled).apply();
+    }
+
+    /** 双按锁车第二下间隔，默认 2000ms，可调 1000~4000ms */
+    public static int btLockTwiceMs(Context c) {
+        int v = btPrefs(c).getInt(K_BT_LOCK_TWICE_MS, 2000);
+        return (v < 1000 || v > 4000) ? 2000 : v;
+    }
+    public static void setBtLockTwiceMs(Context c, int ms) {
+        btPrefs(c).edit().putInt(K_BT_LOCK_TWICE_MS, clamp(ms, 1000, 4000, 2000)).apply();
     }
 
     /* ===== v1.9.60：Root 找回无障碍权限（清凭证不重置） ===== */

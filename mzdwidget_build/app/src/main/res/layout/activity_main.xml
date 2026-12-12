@@ -457,8 +457,27 @@
                     android:textColor="#444444" android:layout_marginTop="12dp" />
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="开启后：每次蓝牙判定离开发出第一下锁车指令，间隔 2 秒再补发一次。仅作用于 BLE/GATT 自动上锁；手动上锁与一键启动不受影响。默认关闭。"
+                    android:text="开启后：每次蓝牙判定离开发出第一下锁车指令，按下方间隔补发一次。仅作用于 BLE/GATT 自动上锁；手动上锁与一键启动不受影响。默认关闭。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="2dp" />
+
+                <!-- v1.9.64：双按间隔可调 1000~4000ms（默认 2000ms） -->
+                <LinearLayout android:id="@+id/section_bt_lock_twice_ms"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:visibility="gone">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="双按间隔（1000 ~ 4000 毫秒，默认 2000）" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="8dp" />
+                    <TextView android:id="@+id/tv_bt_lock_twice_ms"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="2000 ms" android:textColor="#8A1A2B" android:textSize="15sp"
+                        android:textStyle="bold" android:layout_marginTop="2dp" />
+                    <SeekBar android:id="@+id/sb_bt_lock_twice_ms"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:max="3000" android:layout_marginTop="2dp" />
+                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="拖动即时生效；仅在双按开关开启时显示。" android:textColor="#999999"
+                        android:textSize="12sp" android:layout_marginTop="4dp" />
+                </LinearLayout>
 
                 <!-- ==================== BLE 方案：拖动阈值 ==================== -->
                 <LinearLayout android:id="@+id/section_ble"

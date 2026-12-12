@@ -81,7 +81,9 @@ public class MainActivity extends Activity {
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
     private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
     private TextView tvBtRssiValue, tvBtLockRssiValue;
-    private SeekBar sbBtRssi, sbBtLockRssi;
+    private TextView tvBtLockTwiceMs;
+    private View sectionBtLockTwiceMs;
+    private SeekBar sbBtRssi, sbBtLockRssi, sbBtLockTwiceMs;
     private TextView tvUnlockSound, tvLockSound;
     private boolean soundSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected 回调
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -345,12 +347,34 @@ public class MainActivity extends Activity {
         });
 
         // v1.9.59：自动上锁双按开关（BLE/GATT 共用，即时生效，无需重启服务）
+        // v1.9.64：第二下间隔改为可调 1000~4000ms，默认 2000ms
         cbBtLockTwice = findViewById(R.id.cb_bt_lock_twice);
         cbBtLockTwice.setChecked(Prefs.btLockTwice(this));
+        sectionBtLockTwiceMs = findViewById(R.id.section_bt_lock_twice_ms);
+        tvBtLockTwiceMs = findViewById(R.id.tv_bt_lock_twice_ms);
+        sbBtLockTwiceMs = findViewById(R.id.sb_bt_lock_twice_ms);
+        sbBtLockTwiceMs.setMax(3000); // 4000 - 1000
+        int lockGapMs = Prefs.btLockTwiceMs(this);
+        sbBtLockTwiceMs.setProgress(lockGapMs - 1000);
+        tvBtLockTwiceMs.setText(lockGapMs + " ms");
+        sectionBtLockTwiceMs.setVisibility(cbBtLockTwice.isChecked() ? View.VISIBLE : View.GONE);
+        sbBtLockTwiceMs.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser) tvBtLockTwiceMs.setText((progress + 1000) + " ms");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int val = s.getProgress() + 1000;
+                Prefs.setBtLockTwiceMs(MainActivity.this, val);
+                tvBtLockTwiceMs.setText(val + " ms");
+                logMsg("自动上锁双按间隔已更新：" + val + " ms");
+            }
+        });
         cbBtLockTwice.setOnCheckedChangeListener((v, checked) -> {
             Prefs.setBtLockTwice(this, checked);
+            sectionBtLockTwiceMs.setVisibility(checked ? View.VISIBLE : View.GONE);
             logMsg(checked
-                    ? "自动上锁双按已开启：每次 BLE/GATT 判定离开，第一下锁车后隔 2 秒补发一次"
+                    ? "自动上锁双按已开启：第一下锁车后隔 " + Prefs.btLockTwiceMs(this) + " ms 补发一次"
                     : "自动上锁双按已关闭：每次自动上锁只发一次锁车指令");
         });
 
