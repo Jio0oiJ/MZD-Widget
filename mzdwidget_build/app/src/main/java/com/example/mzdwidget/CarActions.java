@@ -17,6 +17,11 @@ public final class CarActions {
     private static final AtomicBoolean SMART_RUNNING = new AtomicBoolean(false);
     private static final AtomicBoolean DOUBLE_LOCK_TEST_RUNNING = new AtomicBoolean(false);
 
+    /** v1.9.66：网络/服务端异常时指令重发策略。最多 3 次尝试（首发 + 2 次重发），间隔 1 秒。
+     *  401 鉴权失效不重发（重发无意义）；只重发发送异常，不绕过任何业务闸门。 */
+    private static final int CMD_SEND_MAX_ATTEMPTS = 3;
+    private static final long CMD_SEND_RETRY_DELAY_MS = 1000L;
+
     /* ---------- 一键启动：状态确认式三步流程（v1.8） ---------- */
     /** 一键启动轮询节拍：3 秒（真实请求间隔由全局缓存硬节流保证） */
     private static final long SMART_POLL_MS = 3000L;
@@ -50,23 +55,49 @@ public final class CarActions {
      * 统一发送入口。10 秒间隔只约束 BLE 服务内部的自动指令，这里不做任何全局节流。
      * 每一次指令发出都写 log：记录具体指令、boot_time、触发原因、车号、时间；
      * 成功/失败各一条。token 不写日志（只记 carid 便于核对）。
+     *
+     * v1.9.66：网络不佳时发送异常会在本层有限重发（最多 3 次尝试，间隔 1 秒），
+     * 覆盖桌面按钮 / 手环 / BLE-GATT 自动控车 / 一键启动所有入口，业务闸门不因此放松。
+     * 401 鉴权失效直接失败，不重发。首发仍只记一条【指令发出】，重发单独记【指令重发】，
+     * 因此双按间隔按 at 计算时不受重发日志干扰。
      */
     public static void send(Context c, String cmd, int bootTime, String reason) throws Exception {
         String carid = Prefs.carid(c);
+        String token = Prefs.token(c);
         long at = System.currentTimeMillis();
         CtrlLog.i(TAG,"【指令发出】cmd=" + cmd + " boot_time=" + bootTime
                 + " 触发=" + (reason == null ? "未标注" : reason)
                 + " carid=" + carid + " at=" + at);
-        try {
-            Api.control(Prefs.token(c), carid, cmd, bootTime);
-            CtrlLog.i(TAG,"【指令成功】cmd=" + cmd + " 触发=" + reason);
-            // v1.9.17：仅解锁/上锁登记提示音期望，由 CarStateCache 快刷确认目标门态后响一次。
-            // 指令真正被服务器接受才登记，失败不登记；start/stall/search 不参与提示音。
-            CarStateCache.get(c).expectCommand(cmd);
-        } catch (Exception e) {
-            CtrlLog.e(TAG,"【指令失败】cmd=" + cmd + " 触发=" + reason + " 原因=" + shortErr(e));
-            throw e;
+        Exception last = null;
+        for (int attempt = 1; attempt <= CMD_SEND_MAX_ATTEMPTS; attempt++) {
+            try {
+                Api.control(token, carid, cmd, bootTime);
+                CtrlLog.i(TAG,"【指令成功】cmd=" + cmd + " 触发=" + reason
+                        + (attempt > 1 ? "（第 " + attempt + " 次尝试成功）" : ""));
+                // v1.9.17：仅解锁/上锁登记提示音期望，由 CarStateCache 快刷确认目标门态后响一次。
+                // 指令真正被服务器接受才登记，失败不登记；start/stall/search 不参与提示音。
+                CarStateCache.get(c).expectCommand(cmd);
+                return;
+            } catch (Exception e) {
+                last = e;
+                String em = e.getMessage();
+                // 401 = token 失效，重发无意义；其余网络超时 / HTTP 5xx / 服务异常才重发
+                if (em != null && (em.contains("业务码 401") || em.contains("HTTP 401"))) throw e;
+                if (attempt == CMD_SEND_MAX_ATTEMPTS) break;
+                CtrlLog.w(TAG, "【指令重发】cmd=" + cmd + " 第 " + attempt + " 次失败，"
+                        + (attempt + 1) + "/" + CMD_SEND_MAX_ATTEMPTS + " 将重发，原因=" + shortErr(e));
+                try {
+                    Thread.sleep(CMD_SEND_RETRY_DELAY_MS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    CtrlLog.w(TAG, "【指令重发】等待被中断，停止重发：" + shortErr(e));
+                    throw e;
+                }
+            }
         }
+        CtrlLog.e(TAG,"【指令失败】cmd=" + cmd + " 触发=" + reason
+                + "（含重发共 " + CMD_SEND_MAX_ATTEMPTS + " 次） 原因=" + shortErr(last));
+        throw last;
     }
 
     /** 发送启动指令（boot_time=15） */
