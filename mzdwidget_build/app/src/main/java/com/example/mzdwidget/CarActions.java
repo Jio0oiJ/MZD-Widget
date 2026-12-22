@@ -17,12 +17,11 @@ public final class CarActions {
     private static final AtomicBoolean SMART_RUNNING = new AtomicBoolean(false);
     private static final AtomicBoolean DOUBLE_LOCK_TEST_RUNNING = new AtomicBoolean(false);
 
-    /** v1.9.67：网络/服务端异常时指令重发策略。最多 3 次尝试（首发 + 2 次重发），
-     *  递增间隔：第 1 次失败后等 3 秒，第 2 次失败后等 10 秒（移动网络恢复通常需数秒，
-     *  固定 1 秒易在坏网窗口内耗尽重发机会）。401 鉴权失效不重发；只重发发送异常，不绕过业务闸门。 */
-    private static final int CMD_SEND_MAX_ATTEMPTS = 3;
-    private static final long CMD_SEND_RETRY_DELAY_1_MS = 3000L;
-    private static final long CMD_SEND_RETRY_DELAY_2_MS = 10000L;
+    /** v1.9.72：网络/服务端异常时指令重发策略。最多 5 次尝试（首发 + 4 次重发），
+     *  递增间隔：第 1 次失败后等 3 秒、第 2 次 10 秒、第 3 次 30 秒、第 4 次 60 秒
+     *  （手机常没信号，递增给弱网恢复留足窗口）。仅 401 鉴权失效不重发；只重发发送异常，不绕过业务闸门。 */
+    private static final int CMD_SEND_MAX_ATTEMPTS = 5;
+    private static final long[] CMD_SEND_RETRY_DELAYS_MS = {3000L, 10000L, 30000L, 60000L};
 
     /* ---------- 一键启动：状态确认式三步流程（v1.8） ---------- */
     /** 一键启动轮询节拍：3 秒（真实请求间隔由全局缓存硬节流保证） */
@@ -58,7 +57,7 @@ public final class CarActions {
      * 每一次指令发出都写 log：记录具体指令、boot_time、触发原因、车号、时间；
      * 成功/失败各一条。token 不写日志（只记 carid 便于核对）。
      *
-     * v1.9.67：网络不佳时发送异常会在本层有限重发（最多 3 次尝试，失败后等 3 秒 / 10 秒），
+     * v1.9.72：网络不佳时发送异常会在本层有限重发（最多 5 次尝试，失败后等 3/10/30/60 秒），
      * 覆盖桌面按钮 / 手环 / BLE-GATT 自动控车 / 一键启动所有入口，业务闸门不因此放松。
      * 401 鉴权失效直接失败，不重发。首发仍只记一条【指令发出】，重发单独记【指令重发】，
      * 因此双按间隔按 at 计算时不受重发日志干扰。
@@ -86,7 +85,7 @@ public final class CarActions {
                 // 手机常没信号，弱网下代理/服务端可能返回 4xx（408/499 等），一律按可恢复处理。
                 if (!shouldRetrySend(e)) throw e;
                 if (attempt == CMD_SEND_MAX_ATTEMPTS) break;
-                long delay = (attempt == 1) ? CMD_SEND_RETRY_DELAY_1_MS : CMD_SEND_RETRY_DELAY_2_MS;
+                long delay = CMD_SEND_RETRY_DELAYS_MS[attempt - 1];
                 CtrlLog.w(TAG, "【指令重发】cmd=" + cmd + " 第 " + attempt + " 次失败，"
                         + (attempt + 1) + "/" + CMD_SEND_MAX_ATTEMPTS + " 将在 " + delay
                         + "ms 后重发，原因=" + shortErr(e));
