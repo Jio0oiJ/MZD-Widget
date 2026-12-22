@@ -20,6 +20,8 @@ public final class CtrlLog {
     private static final int MAX = 200;
     private static final Object LOCK = new Object();
     private static final SimpleDateFormat FMT = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault());
+    /** 内存缓存（最新在前），仅在 LOCK 内访问；null=尚未从 SharedPreferences 加载 */
+    private static List<String> cache;
 
     private CtrlLog() {}
 
@@ -28,6 +30,28 @@ public final class CtrlLog {
     public static void e(String tag, String msg) { write("e", tag, msg, false); }
     /** 崩溃专用：同步 commit 落盘，进程随即死亡也不能丢日志 */
     public static void fatal(String tag, String msg) { write("e", tag, msg, true); }
+
+    private static List<String> loadLocked(Context c) {
+        if (cache != null) return cache;
+        List<String> lines = new ArrayList<>(MAX);
+        try {
+            String raw = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_LINES, "");
+            if (raw != null && !raw.isEmpty()) {
+                for (String s : raw.split("\n")) {
+                    if (lines.size() >= MAX) break;
+                    lines.add(s);
+                }
+            }
+        } catch (Throwable ignored) { }
+        cache = lines;
+        return cache;
+    }
+
+    private static String join(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : lines) sb.append(s).append('\n');
+        return sb.toString();
+    }
 
     private static void write(String level, String tag, String msg, boolean sync) {
         if ("e".equals(level)) Log.e(tag, msg);
@@ -41,19 +65,11 @@ public final class CtrlLog {
         final String line = stamp + "  " + msg;
         synchronized (LOCK) {
             try {
-                SharedPreferences sp = c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-                String raw = sp.getString(KEY_LINES, "");
-                List<String> lines = new ArrayList<>(MAX + 1);
-                lines.add(line);
-                if (raw != null && !raw.isEmpty()) {
-                    for (String s : raw.split("\n")) {
-                        if (lines.size() >= MAX) break;
-                        lines.add(s);
-                    }
-                }
-                StringBuilder sb = new StringBuilder();
-                for (String s : lines) sb.append(s).append('\n');
-                android.content.SharedPreferences.Editor ed = sp.edit().putString(KEY_LINES, sb.toString());
+                List<String> lines = loadLocked(c);
+                lines.add(0, line);
+                while (lines.size() > MAX) lines.remove(lines.size() - 1);
+                android.content.SharedPreferences.Editor ed = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_LINES, join(lines));
                 if (sync) ed.commit(); else ed.apply();
             } catch (Throwable ignored) {
                 // 日志写失败绝不影响控车主流程
@@ -66,8 +82,8 @@ public final class CtrlLog {
         Context c = MzdApp.get();
         if (c == null) return "暂无日志";
         synchronized (LOCK) {
-            String raw = c.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_LINES, "");
-            return (raw == null || raw.isEmpty()) ? "暂无日志" : raw;
+            List<String> lines = loadLocked(c);
+            return lines.isEmpty() ? "暂无日志" : join(lines);
         }
     }
 
@@ -75,6 +91,7 @@ public final class CtrlLog {
         Context c = MzdApp.get();
         if (c == null) return;
         synchronized (LOCK) {
+            cache = null;
             c.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY_LINES).apply();
         }
     }

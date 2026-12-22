@@ -299,10 +299,20 @@ public final class Api {
         if (json == null || json.isEmpty()) return;
         try {
             JSONObject o = new JSONObject(json);
-            if (o.has("status") && o.optInt("status", -1) == 401) {
+            if (!o.has("status")) return;
+            int st = o.optInt("status", -1);
+            if (st == 401) {
                 String msg = o.optString("message", "");
                 throw new Exception("登录失效（业务码 401）"
                         + (msg.isEmpty() ? "" : "：" + msg) + "，请重新获取 Token");
+            }
+            // v1.9.69：非 0/200 的业务码且 result 为空时，仅记告警日志便于排查。
+            // 不改变成功判定：服务端错误码协议未完全确认，贸然抛异常会让成功指令被当成失败触发重发。
+            Object r = o.opt("result");
+            boolean resultEmpty = (r == null || r == JSONObject.NULL);
+            if (st != 0 && st != 200 && resultEmpty) {
+                CtrlLog.w("MZDApi", "【业务响应】HTTP 200 但 status=" + st
+                        + " message=" + o.optString("message", ""));
             }
         } catch (org.json.JSONException ignored) {
             // 非 JSON body：交给上层解析，不在此拦截

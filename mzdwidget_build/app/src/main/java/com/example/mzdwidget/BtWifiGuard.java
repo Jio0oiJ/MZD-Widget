@@ -130,16 +130,7 @@ public final class BtWifiGuard {
     public static void startBle(Context c) {
         Intent i = new Intent(c, BleScanService.class);
         i.setAction(BleScanService.ACTION_START);
-        try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                try { c.startForegroundService(i); }
-                catch (Exception e) {
-                    // Android 12+ 后台回调里起前台服务可能被拒，回退普通启动一次
-                    Log.w(TAG, "【WiFi 节电】BLE 前台启动被拒，回退普通启动：" + e.getMessage());
-                    c.startService(i);
-                }
-            } else c.startService(i);
-        } catch (Exception e) { Log.w(TAG, "【WiFi 节电】启动 BLE 失败：" + e.getMessage()); }
+        startFgOrLog(c, i, "BLE");
     }
 
     public static void stopBle(Context c) {
@@ -153,15 +144,33 @@ public final class BtWifiGuard {
     public static void startGatt(Context c) {
         Intent i = new Intent(c, GattConnectService.class);
         i.setAction(GattConnectService.ACTION_START);
+        startFgOrLog(c, i, "GATT");
+    }
+
+    /**
+     * v1.9.69：Android 12+ 后台网络回调里 startForegroundService 可能被系统拒绝，
+     * 回退普通启动也可能再被拒；两次都失败时写 CtrlLog 便于排查，并依赖
+     * MainActivity.onResume 里的 BtWifiGuard.apply() 兜底恢复。
+     */
+    private static void startFgOrLog(Context c, Intent i, String label) {
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 try { c.startForegroundService(i); }
                 catch (Exception e) {
-                    Log.w(TAG, "【WiFi 节电】GATT 前台启动被拒，回退普通启动：" + e.getMessage());
-                    c.startService(i);
+                    Log.w(TAG, "【WiFi 节电】" + label + " 前台启动被拒，回退普通启动：" + e.getMessage());
+                    try { c.startService(i); }
+                    catch (Exception e2) {
+                        String msg = "【WiFi 节电】" + label + " 启动失败（后台限制）：" + e2.getMessage();
+                        Log.w(TAG, msg);
+                        CtrlLog.w(TAG, msg);
+                    }
                 }
             } else c.startService(i);
-        } catch (Exception e) { Log.w(TAG, "【WiFi 节电】启动 GATT 失败：" + e.getMessage()); }
+        } catch (Exception e) {
+            String msg = "【WiFi 节电】" + label + " 启动失败：" + e.getMessage();
+            Log.w(TAG, msg);
+            CtrlLog.w(TAG, msg);
+        }
     }
 
     public static void stopGatt(Context c) {

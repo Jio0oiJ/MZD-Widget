@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.xiaomi.xms.wearable.Wearable;
@@ -255,7 +256,7 @@ public final class WearRelayService extends Service {
         }).addOnFailureListener(e -> {
             Log.w(TAG, "查询穿戴节点失败：" + e.getMessage());
             // v1.9.39：节流落盘——同一原因 60 秒内只记一次，避免 10 秒轮询刷爆日志
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             if (now - lastNodeFailLogAt > 60_000L) {
                 lastNodeFailLogAt = now;
                 CtrlLog.w(TAG, "【手环】查询穿戴节点失败（可能 MIUI 关联启动拦截）：" + e.getMessage());
@@ -361,7 +362,7 @@ public final class WearRelayService extends Service {
         final String finalAction = action;
         final String finalReqId = reqId == null ? "" : reqId;
         synchronized (cmdGuard) {
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             if (!finalReqId.isEmpty() && recentReqIds.contains(finalReqId)) {
                 // 重投：回执让手环立即刷新，不再等 8 秒超时
                 reply(finalReqId, finalAction, true, "重复请求已忽略");

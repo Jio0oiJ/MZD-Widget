@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -189,7 +190,7 @@ public class BleScanService extends Service {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
             if (result == null) return;
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             lastResultAt = now;
             diagCb.incrementAndGet();
             BluetoothDevice dev = result.getDevice();
@@ -257,7 +258,7 @@ public class BleScanService extends Service {
                                     lockRetryAt = 0L;
                                 } else {
                                     lockRetryPending = true;
-                                    lockRetryAt = System.currentTimeMillis() + LOCK_RETRY_MS;
+                                    lockRetryAt = SystemClock.elapsedRealtime() + LOCK_RETRY_MS;
                                 }
                                 onActionResult(ok, msg);
                             });
@@ -274,7 +275,7 @@ public class BleScanService extends Service {
             // 否则看门狗永远认为「扫描中」，服务会静默失效。
             scanning = false;
             scanNote = "扫描失败 code=" + errorCode + "，等待重试";
-            restartAt = System.currentTimeMillis() + FAIL_RETRY_MS;
+            restartAt = SystemClock.elapsedRealtime() + FAIL_RETRY_MS;
             diagFail.incrementAndGet();
             diagLastEvent = "扫描失败 code=" + errorCode;
             Log.w(TAG, diagLastEvent + "，10 秒后重试");
@@ -294,7 +295,7 @@ public class BleScanService extends Service {
         // 进程重建时恢复「上次是否靠近」，lastSeen 未知则按当前时间算，
         // 避免刚恢复就被判为离开，或亮屏后扫到目标误当成重新靠近。
         present = presencePrefs.getBoolean("present", false);
-        lastSeen = present ? System.currentTimeMillis() : 0L;
+        lastSeen = present ? SystemClock.elapsedRealtime() : 0L;
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             screenOn = pm == null || pm.isInteractive();
@@ -389,7 +390,7 @@ public class BleScanService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String a = intent == null ? null : intent.getAction();
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                 screenOn = false;
             } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
@@ -504,7 +505,7 @@ public class BleScanService extends Service {
 
     /** 看门狗单轮逻辑（从原 run() 抽出，便于 try/finally 包裹自调度） */
     private void watchdogTick() {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         boolean btOn = isBtOn();
         if (btOn != lastBtOn) {
             lastBtOn = btOn;
@@ -568,7 +569,7 @@ public class BleScanService extends Service {
                         lockRetryPending = false;
                         lockRetryAt = 0L;
                     } else {
-                        lockRetryAt = System.currentTimeMillis() + LOCK_RETRY_MS;
+                        lockRetryAt = SystemClock.elapsedRealtime() + LOCK_RETRY_MS;
                     }
                     onActionResult(ok, msg);
                 });
@@ -587,7 +588,7 @@ public class BleScanService extends Service {
     }
 
     private void startAsForeground() {
-        Notification n = buildNotification(System.currentTimeMillis());
+        Notification n = buildNotification(SystemClock.elapsedRealtime());
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -665,7 +666,7 @@ public class BleScanService extends Service {
             scanner.startScan(filters, settings, scanCb);
             scanning = true;
             acquireWakeLock(); // v1.9.24：扫描一起就持锁，熄屏也能稳定采样
-            long now = System.currentTimeMillis();
+            long now = SystemClock.elapsedRealtime();
             scanStartedAt = now;
             lastResultAt = now;
             activeFilterKey = filterKey();
@@ -680,7 +681,7 @@ public class BleScanService extends Service {
         } catch (Exception e) {
             scanning = false;
             scanNote = "启动扫描失败：" + e.getClass().getSimpleName();
-            restartAt = System.currentTimeMillis() + FAIL_RETRY_MS;
+            restartAt = SystemClock.elapsedRealtime() + FAIL_RETRY_MS;
             postNotify(true);
         }
     }
@@ -771,7 +772,7 @@ public class BleScanService extends Service {
 
     private void onActionResult(boolean ok, String msg) {
         lastActionText = (ok ? "" : "[失败] ") + (msg == null ? "" : msg);
-        lastActionAt = System.currentTimeMillis();
+        lastActionAt = SystemClock.elapsedRealtime();
         if (!ok) {
             diagFail.incrementAndGet();
             diagLastEvent = "动作失败：" + (msg == null ? "未知原因" : msg);
@@ -785,7 +786,7 @@ public class BleScanService extends Service {
 
     /** 关键节点落盘诊断快照；高频扫描回调不逐次写盘，至少间隔 5 秒 */
     private void persistDiag() {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (now - diagLastPersist < 5000L) return;
         diagLastPersist = now;
         Prefs.noteBleDiag(getApplicationContext(), diagCb.get(), diagHit.get(), diagUnlock.get(),
@@ -801,7 +802,7 @@ public class BleScanService extends Service {
     }
 
     private void updateNotification(boolean force) {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (!force && now - lastNotifAt < NOTIF_MIN_MS) return;
         lastNotifAt = now;
         if (nm == null) nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
