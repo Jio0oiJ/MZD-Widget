@@ -10,8 +10,8 @@ android {
         applicationId 'com.example.mzdwidget'
         minSdk 24
         targetSdk 34
-        versionCode 95
-        versionName '1.9.66'
+        versionCode 96
+        versionName '1.9.67'
     }
 
     buildTypes {
