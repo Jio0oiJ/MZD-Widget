@@ -134,11 +134,9 @@ public final class BtWifiGuard {
     }
 
     public static void stopBle(Context c) {
-        try {
-            Intent i = new Intent(c, BleScanService.class);
-            i.setAction(BleScanService.ACTION_STOP);
-            c.startService(i);
-        } catch (Exception ignored) { }
+        Intent i = new Intent(c, BleScanService.class);
+        i.setAction(BleScanService.ACTION_STOP);
+        stopOrLog(c, i, "BLE");
     }
 
     public static void startGatt(Context c) {
@@ -174,11 +172,28 @@ public final class BtWifiGuard {
     }
 
     public static void stopGatt(Context c) {
+        Intent i = new Intent(c, GattConnectService.class);
+        i.setAction(GattConnectService.ACTION_STOP);
+        stopOrLog(c, i, "GATT");
+    }
+
+    /**
+     * v1.9.75：Android 8+ 后台限制下 startService 可能抛异常被静默吞掉，ACTION_STOP 送不到，
+     * 服务会继续扫描/重连。失败时退回 stopService 直接销毁：两个服务的 onDestroy 都会置 stopped、
+     * 清理回调/连接，GATT 清连接前已置 stopped，不会触发断开回调误上锁。
+     */
+    private static void stopOrLog(Context c, Intent i, String label) {
         try {
-            Intent i = new Intent(c, GattConnectService.class);
-            i.setAction(GattConnectService.ACTION_STOP);
             c.startService(i);
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Log.w(TAG, "【WiFi 节电】" + label + " 发送停止失败，改直接 stopService：" + e.getMessage());
+            try { c.stopService(i); }
+            catch (Exception e2) {
+                String msg = "【WiFi 节电】" + label + " 停止失败：" + e2.getMessage();
+                Log.w(TAG, msg);
+                CtrlLog.w(TAG, msg);
+            }
+        }
     }
 
     /** Android 5+ 只返回调用者自己应用的服务，正好用于判断本 App 的两套服务是否在跑 */

@@ -37,9 +37,10 @@ public class A11yWatchdogReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         if (!tick && !boot) return;
 
-        // 开关关闭：不排闹钟、不做任何事（下次在 App 打开时重新对齐）
-        if (!Prefs.a11yRootKeep(app)) {
-            CtrlLog.i(TAG, "【Root找回守护】开关关闭，停止排程");
+        // 开关关闭或从未手动授权过无障碍：不排闹钟、不做任何事（下次在 App 打开时重新对齐）
+        // v1.9.75：补 a11yEverOn 判断，未授权过的设备不再每 10 分钟空醒一次
+        if (!Prefs.a11yRootKeep(app) || !Prefs.a11yEverOn(app)) {
+            CtrlLog.i(TAG, "【Root找回守护】开关关闭或未曾授权，停止排程");
             return;
         }
         schedule(app);
@@ -57,7 +58,7 @@ public class A11yWatchdogReceiver extends BroadcastReceiver {
 
     /** 排下一次唤醒；已排的同 requestCode 闹钟会被覆盖，不会叠加 */
     public static void schedule(Context c) {
-        if (!Prefs.a11yRootKeep(c)) return;
+        if (!Prefs.a11yRootKeep(c) || !Prefs.a11yEverOn(c)) return;
         try {
             Intent i = new Intent(c, A11yWatchdogReceiver.class);
             i.setAction(ACTION_TICK);

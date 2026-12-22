@@ -63,6 +63,30 @@ public final class CarActions {
      * 因此双按间隔按 at 计算时不受重发日志干扰。
      */
     public static void send(Context c, String cmd, int bootTime, String reason) throws Exception {
+        sendInternal(c, cmd, bootTime, reason, 0);
+    }
+
+    /**
+     * v1.9.75：自动控车发送闸门（登录 + 当前方案 + WiFi 节电）。
+     * 重发可能跨越数十秒，期间用户退出登录/切方案/连上 WiFi 后必须立即停止下发，
+     * 不能靠服务侧的 stopped 标志（重发线程不在服务回调里）。
+     */
+    private static boolean autoGateOk(Context c, int expectedMode) {
+        return Prefs.isLoggedIn(c) && Prefs.autoMode(c) == expectedMode
+                && BtWifiGuard.bluetoothAllowed(c);
+    }
+
+    /**
+     * expectedMode=1(BLE)/2(GATT) 时每次尝试（首发与每次重发前）复核 autoGateOk，
+     * 失败即抛异常中止；expectedMode=0 为显式用户操作（桌面按钮/手环/双按测试），不做方案闸门。
+     */
+    private static void sendInternal(Context c, String cmd, int bootTime, String reason,
+                                     int expectedMode) throws Exception {
+        if (expectedMode != 0 && !autoGateOk(c, expectedMode)) {
+            CtrlLog.w(TAG, "【指令中止】登录/方案/节电状态已变化，未发送 cmd=" + cmd
+                    + " 触发=" + reason);
+            throw new Exception("自动控车状态已变化，未发送指令");
+        }
         String carid = Prefs.carid(c);
         String token = Prefs.token(c);
         long at = System.currentTimeMillis();
@@ -71,6 +95,12 @@ public final class CarActions {
                 + " carid=" + carid + " at=" + at);
         Exception last = null;
         for (int attempt = 1; attempt <= CMD_SEND_MAX_ATTEMPTS; attempt++) {
+            // 重发等待结束后再复核：等待期间登录/方案/节电闸门变化则不再发送
+            if (attempt > 1 && expectedMode != 0 && !autoGateOk(c, expectedMode)) {
+                CtrlLog.w(TAG, "【指令中止】重发前登录/方案/节电状态已变化，停止重发 cmd=" + cmd
+                        + " 触发=" + reason + "（已尝试 " + (attempt - 1) + " 次）");
+                throw new Exception("自动控车状态已变化，停止重发");
+            }
             try {
                 Api.control(token, carid, cmd, bootTime);
                 CtrlLog.i(TAG,"【指令成功】cmd=" + cmd + " 触发=" + reason
@@ -131,7 +161,7 @@ public final class CarActions {
      *  仅 BLE 离开 / GATT 断开调用，手动按钮与一键启动预锁车不受影响。
      *  第二下失败不推翻本次判定（第一下已成功落锁），只记日志，避免触发重复上锁循环。 */
     private static void lockAuto(Context c, String reason, int expectedMode) throws Exception {
-        lock(c, reason);
+        sendInternal(c, Api.CMD_LOCK, -1, reason, expectedMode);
         if (!Prefs.btLockTwice(c)) return;
         long gapMs = Prefs.btLockTwiceMs(c);
         try {
@@ -142,13 +172,12 @@ public final class CarActions {
             return;
         }
         // 等待期间退出登录、关闭自动控车或切换方案：第二下不再发，避免旧方案残留线程误动作
-        if (!Prefs.isLoggedIn(c) || Prefs.autoMode(c) != expectedMode
-                || !BtWifiGuard.bluetoothAllowed(c)) {
+        if (!autoGateOk(c, expectedMode)) {
             CtrlLog.w(TAG, "【双按锁车】等待期间凭证/方案已变化，跳过第二下：" + reason);
             return;
         }
         try {
-            lock(c, reason + "（双按第二下）");
+            sendInternal(c, Api.CMD_LOCK, -1, reason + "（双按第二下）", expectedMode);
         } catch (Exception e) {
             CtrlLog.w(TAG, "【双按锁车】第二下发送失败（第一下已成功，本次仍判成功）：" + shortErr(e));
         }
@@ -429,7 +458,7 @@ public final class CarActions {
             // 可安全解锁。
             if (Boolean.FALSE.equals(s.unlocked)) {
                 Prefs.setBleUnlockLatched(c, false); // 先清掉可能残留的旧闩锁
-                unlock(c, "BLE 靠近：扫到目标自动解锁");
+                sendInternal(c, Api.CMD_UNLOCK, -1, "BLE 靠近：扫到目标自动解锁", 1);
                 Prefs.setBleUnlockLatched(c, true);  // 解锁指令发送成功才上闩
                 needRefresh = true;
                 if (cb != null) cb.onResult(true, "扫描到蓝牙设备，已自动解锁（本次靠近仅一次）");
@@ -524,7 +553,7 @@ public final class CarActions {
             }
             if (Boolean.FALSE.equals(s.unlocked)) {
                 Prefs.setGattUnlockLatched(c, false);
-                unlock(c, "GATT 稳定连接：判定靠近自动解锁");
+                sendInternal(c, Api.CMD_UNLOCK, -1, "GATT 稳定连接：判定靠近自动解锁", 2);
                 Prefs.setGattUnlockLatched(c, true);
                 needRefresh = true;
                 if (cb != null) cb.onResult(true, "GATT 稳定连接，已自动解锁（本次靠近仅一次）");

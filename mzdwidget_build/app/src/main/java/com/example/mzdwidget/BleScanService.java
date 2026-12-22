@@ -431,14 +431,8 @@ public class BleScanService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            stopped = true; // v1.9.21：阻止在途动作线程继续发指令/刷通知
-            stopScanInternal();
-            clearTrend();
             setPresent(false);
-            main.removeCallbacks(watchdogLoop);
-            main.removeCallbacksAndMessages(null); // 清掉已排队的通知 runnable，防停止后复活
-            stopForeground(true);
-            stopSelf();
+            stopSelfByPolicy();
             return START_NOT_STICKY;
         }
         stopped = false; // 服务被复用重新启动时撤销停止标志
@@ -446,8 +440,7 @@ public class BleScanService extends Service {
 
         if (!Prefs.btEnabled(this) || !hasPermission() || !Prefs.isLoggedIn(this)) {
             CarActions.logMsg("BLE 自动控车未开启、未登录或缺少蓝牙权限");
-            stopForeground(true);
-            stopSelf();
+            stopSelfByPolicy();
             return START_NOT_STICKY;
         }
         if (!isBtOn()) {
@@ -461,13 +454,7 @@ public class BleScanService extends Service {
         // 这里只执行其结论：闸门关闭时本服务立即自停，绝不启动任何扫描。
         if (!BtWifiGuard.bluetoothAllowed(this)) {
             Log.i(TAG, "【WiFi 节电】闸门关闭，BLE 服务自停");
-            stopped = true;
-            stopScanInternal();
-            clearTrend();
-            main.removeCallbacks(watchdogLoop);
-            main.removeCallbacksAndMessages(null);
-            stopForeground(true);
-            stopSelf();
+            stopSelfByPolicy();
             return START_NOT_STICKY;
         }
         String key = filterKey();
@@ -484,6 +471,24 @@ public class BleScanService extends Service {
     private void watchdogSet() {
         main.removeCallbacks(watchdogLoop);
         main.postDelayed(watchdogLoop, WATCHDOG_MS);
+    }
+
+    /**
+     * v1.9.75：统一自停收尾——置停止标志、停扫、清趋势与上锁重试、清回调、落盘诊断、撤通知。
+     * STOP 命令与三条闸门/方案/登录自检路径全部走这里，避免漏清某项状态（原实现只有 STOP 完整）。
+     */
+    private void stopSelfByPolicy() {
+        stopped = true;
+        stopScanInternal();
+        clearTrend();
+        lockRetryPending = false;
+        lockRetryAt = 0L;
+        releaseWakeLock();
+        main.removeCallbacks(watchdogLoop);
+        main.removeCallbacksAndMessages(null);
+        if (diagCb.get() > 0) persistDiag();
+        try { stopForeground(true); } catch (Exception ignored) { }
+        stopSelf();
     }
 
     private final Runnable watchdogLoop = new Runnable() {
@@ -520,15 +525,7 @@ public class BleScanService extends Service {
         // v1.9.68：补上方案复核（autoMode 已切到 GATT/关闭时自停；原实现只查 WiFi/登录，
         // 一旦 ACTION_STOP 丢失，BLE 服务会一直扫下去）。任一不满足即停服。
         if (!BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this) || !Prefs.btEnabled(this)) {
-            stopped = true;
-            stopScanInternal();
-            clearTrend();
-            releaseWakeLock();
-            main.removeCallbacks(watchdogLoop);
-            main.removeCallbacksAndMessages(null);
-            if (diagCb.get() > 0) persistDiag();
-            stopForeground(true);
-            stopSelf();
+            stopSelfByPolicy();
             return;
         }
 
@@ -676,6 +673,9 @@ public class BleScanService extends Service {
                 setPresent(false); // 同步写 PRESENCE_PREFS，避免进程重建后读回旧 true 误判在场
                 lastSeen = 0L;
                 hasRssi = false;
+                // v1.9.75：换设备后不继承旧设备的「离开上锁待重试」，否则看门狗会拿新设备补发旧设备的锁
+                lockRetryPending = false;
+                lockRetryAt = 0L;
             }
             postNotify(true);
         } catch (Exception e) {
@@ -936,6 +936,9 @@ public class BleScanService extends Service {
         clearTrend();
         main.removeCallbacks(watchdogLoop);
         main.removeCallbacksAndMessages(null);
+        lockRetryPending = false;
+        lockRetryAt = 0L;
+        try { stopForeground(true); } catch (Exception ignored) { }
         try { unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
         super.onDestroy();
     }

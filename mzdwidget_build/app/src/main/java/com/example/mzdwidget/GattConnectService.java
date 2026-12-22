@@ -98,6 +98,10 @@ public class GattConnectService extends Service {
                     if (connected) {
                         connected = false;
                         stateSinceAt = android.os.SystemClock.elapsedRealtime();
+                        // v1.9.75：重连间隔从断开时刻起算。原实现 lastConnectAt 只在发起连接时写，
+                        // 连接维持较久后断开时 now-lastConnectAt 早已超过间隔 → tick 下一拍立刻重连，
+                        // 用户设置的「重连间隔」失效。
+                        lastConnectAt = stateSinceAt;
                         presentFired = false;
                         absentFired = false;
                         note = "与目标设备断开，稳定计时中";

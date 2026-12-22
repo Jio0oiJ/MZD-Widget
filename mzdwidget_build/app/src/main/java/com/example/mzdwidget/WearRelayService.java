@@ -378,17 +378,24 @@ public final class WearRelayService extends Service {
                 while (recentReqIds.size() > MAX_RECENT_REQ) recentReqIds.removeFirst();
             }
         }
-        postToWorker(() -> executeCommand(finalAction, finalReqId), finalReqId, finalAction);
+        if (!postToWorker(() -> executeCommand(finalAction, finalReqId), finalReqId, finalAction)) {
+            // v1.9.75：未被受理则撤回 reqId 登记，否则手环用同一 reqId 重试会被误判为「重复请求」回成功
+            if (!finalReqId.isEmpty()) {
+                synchronized (cmdGuard) { recentReqIds.remove(finalReqId); }
+            }
+        }
     }
 
-    private void postToWorker(Runnable r, String reqId, String action) {
+    private boolean postToWorker(Runnable r, String reqId, String action) {
         // worker 未就绪（服务刚起）时回执，避免手环干等 8 秒超时
         if (workerReady && worker != null) {
-            if (!worker.post(r)) reply(reqId, action, false, "服务繁忙");
+            if (worker.post(r)) return true;
+            reply(reqId, action, false, "服务繁忙");
         } else {
             Log.w(TAG, "指令丢弃：转发线程未就绪");
             reply(reqId, action, false, "服务启动中，请重试");
         }
+        return false;
     }
 
     /** 在工作线程执行真实指令，复用 CarActions 统一入口 */
@@ -450,6 +457,7 @@ public final class WearRelayService extends Service {
         if (worker != null) worker.post(() -> {
             try { Looper.myLooper().quit(); } catch (Throwable ignored) { }
         });
+        try { stopForeground(true); } catch (Throwable ignored) { }
         super.onDestroy();
     }
 
