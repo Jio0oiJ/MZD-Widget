@@ -48,14 +48,6 @@ public class WidgetActions extends BroadcastReceiver {
             }
             return;
         }
-        if (CarWidget.ACTION_SMART_UNLOCK.equals(action)) {
-            // v1.8 起一键启动改为状态确认式三步流程，自带车况确认 + 超时重发，
-            // 旧的固定 18 秒兜底闹钟已停用。但覆盖安装后系统里可能残留旧闹钟，
-            // 若在这里补发解锁，会在「步骤2等待启动确认」期间错误开门，
-            // 直接破坏「未确认启动绝不解锁」的保证。因此此分支只记日志、绝不发指令。
-            Log.i(TAG, "收到旧版一键启动兜底闹钟，已忽略（v1.8 起由状态确认流程保证解锁）");
-            return;
-        }
         if (CarWidget.ACTION_CMD.equals(action)) {
             final String cmd = intent.getStringExtra(CarWidget.EXTRA_CMD);
             // v1.9.21：按钮指令的 Api.control 超时可达 15s+15s，放在 goAsync 里有 ANR 风险。
@@ -99,32 +91,6 @@ public class WidgetActions extends BroadcastReceiver {
                     pending.finish();
                 }
             }, "mzd-periodic").start();
-            return;
-        }
-        if (CarWidget.ACTION_FAST_TICK.equals(action)) {
-            final int left = intent.getIntExtra(CarWidget.EXTRA_TICKS_LEFT, 1);
-            if (left > 1) CarWidget.scheduleFastTick(app, left - 1);
-            else CarWidget.cancelFastAlarm(app);
-            final PendingResult pending = goAsync();
-            new Thread(() -> {
-                try {
-                    CarWidget.refreshAndUpdate(app);
-                } finally {
-                    pending.finish();
-                }
-            }, "mzd-fast-tick").start();
-            return;
-        }
-        if (CarWidget.ACTION_FAST_REFRESH.equals(action)) {
-            CarStateCache.get(app).trigger(app);
-            final PendingResult pending = goAsync();
-            new Thread(() -> {
-                try {
-                    CarWidget.refreshAndUpdate(app);
-                } finally {
-                    pending.finish();
-                }
-            }, "mzd-fast-start").start();
             return;
         }
         if (CarWidget.ACTION_REFRESH.equals(action)) {

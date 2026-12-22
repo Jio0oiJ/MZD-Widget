@@ -161,12 +161,6 @@ public final class Prefs {
         btPrefs(c).edit().putInt(K_AUTO_MODE, (mode == 1 || mode == 2) ? mode : 0).apply();
     }
 
-    public static void setBtEnabled(Context c, boolean enabled) {
-        // BLE 开关 = 方案 1 的视图；关闭时仅当当前正是方案 1 才归零，避免误清 GATT 方案
-        int cur = autoMode(c);
-        if (enabled) setAutoMode(c, 1);
-        else if (cur == 1) setAutoMode(c, 0);
-    }
     public static boolean btEnabled(Context c) { return autoMode(c) == 1; }
 
     /* ===== v1.9.57：全局 WiFi 节电闸门（与 BLE/GATT 方案无关，默认开） =====
@@ -224,12 +218,6 @@ public final class Prefs {
     public static boolean wearEnabled(Context c) { return btPrefs(c).getBoolean(K_WEAR_ENABLED, false); }
 
     /* ===== v1.9.52：GATT 连接判定（v1.9.53 起方案层与 BLE 互斥，安全阀门完全独立） ===== */
-    public static void setGattEnabled(Context c, boolean enabled) {
-        // GATT 开关 = 方案 2 的视图；关闭时仅当当前正是方案 2 才归零
-        int cur = autoMode(c);
-        if (enabled) setAutoMode(c, 2);
-        else if (cur == 2) setAutoMode(c, 0);
-    }
     public static boolean gattEnabled(Context c) { return autoMode(c) == 2; }
 
     /** 稳定连接多少秒判定「靠近」（触发解锁判定），默认 3 秒，可调 1~30 */

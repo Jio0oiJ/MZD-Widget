@@ -8,14 +8,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.RemoteViews;
 
 import org.json.JSONObject;
-
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** 桌面小组件：左侧车况 + 右侧 一键启动+解锁 / 解锁 / 上锁。 */
 public class CarWidget extends AppWidgetProvider {
@@ -23,47 +19,15 @@ public class CarWidget extends AppWidgetProvider {
     public static final String ACTION_CMD = "com.example.mzdwidget.CMD";
     public static final String ACTION_REFRESH = "com.example.mzdwidget.REFRESH";
     public static final String ACTION_SMART_START = "com.example.mzdwidget.SMART_START";
-    /** 一键启动流程的解锁兜底：由系统闹钟在 18 秒后拉起，进程被回收也能补发 */
-    static final String ACTION_SMART_UNLOCK = "com.example.mzdwidget.SMART_UNLOCK";
-    /** 外部（BLE 自动控车）请求：立即刷新一次 + 之后 10 秒内每 2 秒连续刷新 */
-    public static final String ACTION_FAST_REFRESH = "com.example.mzdwidget.FAST_REFRESH";
-    /** 由 AlarmManager 驱动的快刷 tick：每次都是独立广播，App 进程被回收也能继续 */
-    static final String ACTION_FAST_TICK = "com.example.mzdwidget.FAST_TICK";
     /** 5 分钟正常刷新：链式精确闹钟自续，刷完自己排下一次，确保桌面组件同步更新 */
     static final String ACTION_PERIODIC = "com.example.mzdwidget.PERIODIC";
     public static final String EXTRA_CMD = "cmd";
     static final String EXTRA_FAST = "fast";
-    static final String EXTRA_TICKS_LEFT = "ticks_left";
     private static final String KEY_STATUS_JSON = "widget_status_json";
     private static final String KEY_STATUS_ERR = "widget_status_err";
 
     private static final long PERIOD_MS = 5 * 60 * 1000L;      // 每 5 分钟自动刷新
-    private static final long FAST_INTERVAL_MS = 2000L;         // 快速刷新间隔：2 秒
-    private static final int FAST_TICKS = 5;                    // 10 秒 / 2 秒 = 5 次
-    private static final int FAST_REQ_CODE = 21;                // 快刷闹钟专用 PendingIntent 编号
     private static final int PERIOD_REQ_CODE = 22;              // 5 分钟周期闹钟专用编号
-    private static final int SMART_UNLOCK_REQ_CODE = 23;        // 一键启动解锁兜底闹钟编号
-    private static final String SMART_PREFS = "mzd_smart";
-    private static final String KEY_SMART_UNLOCK_AT = "last_smart_unlock_at";
-    private static final long SMART_DONE_WINDOW_MS = 60000L;    // 该窗口内视为本次流程已解锁
-
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final AtomicInteger LOCAL_LEFT = new AtomicInteger(0);
-    private static volatile Context APP; // 仅用于进程存活时的补充定时
-
-    /**
-     * 进程内的补充定时：进程恰好存活时按 2 秒立即刷新，用来对抗 Doze 对精确闹钟的限流。
-     * 真正的可靠性由 AlarmManager 链式广播保证——进程被杀后，这个 Runnable 自然失效，
-     * 但已排好的闹钟仍会由系统拉起本接收器。
-     */
-    private static final Runnable FAST_TICK_LOCAL = new Runnable() {
-        @Override public void run() {
-            Context app = APP;
-            if (app == null || LOCAL_LEFT.get() <= 0) return;
-            new Thread(() -> refreshAndUpdate(app), "mzd-fast-local").start();
-            if (LOCAL_LEFT.decrementAndGet() > 0) MAIN.postDelayed(this, FAST_INTERVAL_MS);
-        }
-    };
 
     @Override public void onEnabled(Context context) {
         super.onEnabled(context);
@@ -119,87 +83,6 @@ public class CarWidget extends AppWidgetProvider {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(c, PERIOD_REQ_CODE, i, flags);
-    }
-
-    /** 触发一次 10 秒快刷：重复触发会重置计时，不会叠加多组定时器 */
-    static void startFastRefresh(Context app) {
-        Context a = app.getApplicationContext();
-        APP = a;
-        try {
-            MAIN.removeCallbacks(FAST_TICK_LOCAL);
-            LOCAL_LEFT.set(FAST_TICKS);
-            MAIN.postDelayed(FAST_TICK_LOCAL, FAST_INTERVAL_MS);
-        } catch (Exception ignored) { }
-        // 关键：用系统闹钟排下一拍。同一 PendingIntent 再 set 一次会覆盖旧闹钟，
-        // 所以重复点击天然变成「重新计时」，且 App 进程被杀也不会丢。
-        scheduleFastTick(a, FAST_TICKS);
-    }
-
-    /** 排下一次快刷 tick（精确闹钟；权限被关时退化为非精确闹钟，仍会送达） */
-    static void scheduleFastTick(Context c, int ticksLeft) {
-        try {
-            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
-            PendingIntent pi = fastTickIntent(c, ticksLeft);
-            long at = SystemClock.elapsedRealtime() + FAST_INTERVAL_MS;
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            }
-        } catch (Exception ignored) { }
-    }
-
-    static void cancelFastAlarm(Context c) {
-        try {
-            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.cancel(fastTickIntent(c, 0));
-        } catch (Exception ignored) { }
-    }
-
-    /* ---------- 一键启动：解锁去重与 5 秒兜底闹钟 ---------- */
-
-    private static android.content.SharedPreferences smartPrefs(Context c) {
-        return c.getApplicationContext().getSharedPreferences(SMART_PREFS, Context.MODE_PRIVATE);
-    }
-
-    /** 主流程或兜底流程成功解锁后打标记，避免重复解锁 */
-    public static void markSmartUnlockDone(Context c) {
-        smartPrefs(c).edit().putLong(KEY_SMART_UNLOCK_AT, SystemClock.elapsedRealtime()).commit();
-    }
-
-    static void clearSmartUnlockDone(Context c) {
-        smartPrefs(c).edit().remove(KEY_SMART_UNLOCK_AT).commit();
-    }
-
-    static boolean smartUnlockDoneRecently(Context c) {
-        long t = smartPrefs(c).getLong(KEY_SMART_UNLOCK_AT, 0);
-        return t != 0 && SystemClock.elapsedRealtime() - t < SMART_DONE_WINDOW_MS;
-    }
-
-    /** 启动指令都发失败时取消兜底，避免无谓解锁 */
-    public static void cancelSmartUnlockFallback(Context c) {
-        try {
-            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.cancel(smartUnlockIntent(c));
-        } catch (Exception ignored) { }
-    }
-
-    static PendingIntent smartUnlockIntent(Context c) {
-        Intent i = new Intent(c, WidgetActions.class);
-        i.setAction(ACTION_SMART_UNLOCK);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-        return PendingIntent.getBroadcast(c, SMART_UNLOCK_REQ_CODE, i, flags);
-    }
-
-    private static PendingIntent fastTickIntent(Context c, int ticksLeft) {
-        Intent i = new Intent(c, WidgetActions.class);
-        i.setAction(ACTION_FAST_TICK);
-        i.putExtra(EXTRA_TICKS_LEFT, ticksLeft);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-        return PendingIntent.getBroadcast(c, FAST_REQ_CODE, i, flags);
     }
 
     /**

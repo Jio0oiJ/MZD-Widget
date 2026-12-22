@@ -220,16 +220,10 @@ public final class CarActions {
             return;
         }
         try {
-            // v1.9.21：前置清理移到 CAS 成功之后。原先在 ActionService/WidgetActions 里于 CAS 之前
-            // 就 clear/cancel，重复点击时 T2 虽被 CAS 拒绝，却已清掉在途 T1 的解锁去重标记与兜底闹钟。
-            // 现在只有真正抢到执行的这一次才清理，杜绝干扰在途流程。
-            CarWidget.clearSmartUnlockDone(c);
-            CarWidget.cancelSmartUnlockFallback(c);
-            // v1.8.5：不再启动快刷 tick（它会额外查网）。桌面更新由 query() 复用结果完成。
+            // v1.9.21：只有真正抢到执行的这一次才清理，避免干扰在途流程。
             // v1.9.2：首查失败先重试一次，第二轮仍失败才终止（绝不盲目发锁/启动/解锁）
             Api.CarState s0 = queryWithRetry(c, "步骤1-查询锁车状态");
             if (s0 == null) {
-                CarWidget.cancelSmartUnlockFallback(c);
                 if (cb != null) cb.onResult(false, "车况连续两轮查询失败，一键启动已终止（未执行任何指令）");
                 return;
             }
@@ -237,7 +231,6 @@ public final class CarActions {
             // statusUnavailable 只拦"started/unlocked 全缺"，若 started 有值而门态缺失，
             // isLocked(null) 会返回 false 误判为未锁 → 误发预锁车指令，违反 null 不下发底线。
             if (s0.unlocked == null) {
-                CarWidget.cancelSmartUnlockFallback(c);
                 CtrlLog.e(TAG,"【一键启动】步骤1：门状态未知，终止（未执行任何指令）");
                 if (cb != null) cb.onResult(false, "车门状态未知，一键启动已终止（未执行任何指令）");
                 return;
@@ -251,7 +244,6 @@ public final class CarActions {
                         SMART_LOCK_RETRY_MS, SMART_LOCK_MAX_RETRY, CarActions::isLocked,
                         a -> send(c, Api.CMD_LOCK, -1, "一键启动步骤1：重发锁车(第" + a + "次)"));
                 if (locked == null) {
-                    CarWidget.cancelSmartUnlockFallback(c); // 清理可能残留的旧兜底闹钟
                     if (cb != null) cb.onResult(false, "预锁车未确认成功，已终止");
                     return;
                 }
@@ -263,7 +255,6 @@ public final class CarActions {
                     SMART_START_RETRY_MS, SMART_START_MAX_RETRY, CarActions::isStarted,
                     a -> send(c, Api.CMD_START, 15, "一键启动步骤2：重发启动(第" + a + "次)"));
             if (started == null) {
-                CarWidget.cancelSmartUnlockFallback(c); // 未确认启动，绝不能让兜底补发解锁
                 if (cb != null) cb.onResult(false, "启动后未确认发动机已启动，已终止（未解锁）");
                 return;
             }
@@ -274,14 +265,11 @@ public final class CarActions {
                     SMART_UNLOCK_RETRY_MS, SMART_UNLOCK_MAX_RETRY, CarActions::isUnlocked,
                     a -> send(c, Api.CMD_UNLOCK, -1, "一键启动步骤3：重发解锁(第" + a + "次)"));
             if (unlocked == null) {
-                CarWidget.cancelSmartUnlockFallback(c);
                 if (cb != null) cb.onResult(false, "解锁后未确认车门已解锁，流程结束");
                 return;
             }
-            CarWidget.markSmartUnlockDone(c); // 通知兜底闹钟：本次已确认解锁，无需补发
             if (cb != null) cb.onResult(true, "一键启动完成：已锁→已启动→已解锁");
         } catch (Exception e) {
-            CarWidget.cancelSmartUnlockFallback(c); // 指令本身失败，取消兜底解锁
             if (cb != null) cb.onResult(false, "一键启动失败：" + shortErr(e));
         } finally {
             SMART_RUNNING.set(false);
