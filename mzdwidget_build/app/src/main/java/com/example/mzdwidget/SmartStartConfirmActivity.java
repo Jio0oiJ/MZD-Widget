@@ -28,7 +28,7 @@ public class SmartStartConfirmActivity extends Activity {
         final Button confirm = findViewById(R.id.btn_confirm);
         final TextView tip = findViewById(R.id.tv_confirm_tip);
 
-        View.OnClickListener cancelClick = v -> finish();
+        View.OnClickListener cancelClick = v -> closeSelf();
         cancel.setOnClickListener(cancelClick);
         // 点遮罩空白处也关闭；卡片自身 clickable 会吃掉点击
         findViewById(R.id.confirm_root).setOnClickListener(cancelClick);
@@ -48,8 +48,18 @@ public class SmartStartConfirmActivity extends Activity {
             cancel.setEnabled(false);
             confirm.setEnabled(false);
             startSmartStart(app);
-            finish();
+            closeSelf();
         });
+    }
+
+    /** 独立 task 窗口：连同空 task 一起关闭，回到点击组件前的桌面/应用，不落到主界面 */
+    private void closeSelf() {
+        finishAndRemoveTask();
+    }
+
+    @Override
+    public void onBackPressed() {
+        closeSelf();
     }
 
     private void startSmartStart(Context app) {

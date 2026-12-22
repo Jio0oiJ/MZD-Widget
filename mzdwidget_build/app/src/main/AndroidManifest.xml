@@ -46,11 +46,13 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
 
-        <!-- 一键启动确认页：桌面组件点击后弹出，确认后才执行，exported=false 只允许本应用 PendingIntent 打开 -->
+        <!-- 一键启动确认页：桌面组件点击后在新独立任务窗口弹出，不叠在主界面之上，确认并关闭后回到后台 -->
         <activity
             android:name=".SmartStartConfirmActivity"
             android:exported="false"
             android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.example.mzdwidget.confirm"
             android:launchMode="singleTop"
             android:theme="@style/ConfirmTheme" />
 

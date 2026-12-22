@@ -262,8 +262,8 @@ public class CarWidget extends AppWidgetProvider {
     /** 一键启动+解锁：先弹确认页，确认后才下发指令（v1.9.76） */
     private static PendingIntent smartStartConfirmIntent(Context c) {
         Intent i = new Intent(c, SmartStartConfirmActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // 独立 task 弹出（确认页自带 taskAffinity），不把 MainActivity 一起拉到前台
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (android.os.Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getActivity(c, 1, i, flags);
