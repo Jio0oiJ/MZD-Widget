@@ -81,8 +81,9 @@ public class CarWidget extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager mgr, int[] appWidgetIds) {
         schedulePeriodic(context);
+        RemoteViews rv = buildViews(context); // v1.9.70：多个组件共用同一份视图，不再逐个重建
         for (int id : appWidgetIds) {
-            try { mgr.updateAppWidget(id, buildViews(context)); } catch (Throwable ignored) { }
+            try { mgr.updateAppWidget(id, rv); } catch (Throwable ignored) { }
         }
         if (Prefs.isLoggedIn(context)) {
             final Context app = context.getApplicationContext();

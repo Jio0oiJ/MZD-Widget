@@ -82,9 +82,9 @@ public final class CarActions {
                 return;
             } catch (Exception e) {
                 last = e;
-                String em = e.getMessage();
-                // 401 = token 失效，重发无意义；其余网络超时 / HTTP 5xx / 服务异常才重发
-                if (em != null && (em.contains("业务码 401") || em.contains("HTTP 401"))) throw e;
+                // 401 鉴权失效、HTTP 4xx（408/429 除外）属请求本身错误，重发无意义；
+                // 其余网络超时 / HTTP 5xx / 服务异常才重发（v1.9.70 细化）
+                if (!shouldRetrySend(e)) throw e;
                 if (attempt == CMD_SEND_MAX_ATTEMPTS) break;
                 long delay = (attempt == 1) ? CMD_SEND_RETRY_DELAY_1_MS : CMD_SEND_RETRY_DELAY_2_MS;
                 CtrlLog.w(TAG, "【指令重发】cmd=" + cmd + " 第 " + attempt + " 次失败，"
@@ -102,6 +102,24 @@ public final class CarActions {
         CtrlLog.e(TAG,"【指令失败】cmd=" + cmd + " 触发=" + reason
                 + "（含重发共 " + CMD_SEND_MAX_ATTEMPTS + " 次） 原因=" + shortErr(last));
         throw last;
+    }
+
+    /** 指令发送失败后是否值得重发：401 与 4xx（408 超时 / 429 限流除外）不重发。 */
+    private static boolean shouldRetrySend(Exception e) {
+        String em = e == null ? null : e.getMessage();
+        if (em == null) return true;
+        if (em.contains("业务码 401") || em.contains("HTTP 401")) return false;
+        if (em.startsWith("HTTP ")) {
+            int i = 5;
+            while (i < em.length() && Character.isDigit(em.charAt(i))) i++;
+            if (i > 5) {
+                try {
+                    int code = Integer.parseInt(em.substring(5, i));
+                    if (code >= 400 && code < 500 && code != 408 && code != 429) return false;
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+        return true;
     }
 
     /** 发送启动指令（boot_time=15） */

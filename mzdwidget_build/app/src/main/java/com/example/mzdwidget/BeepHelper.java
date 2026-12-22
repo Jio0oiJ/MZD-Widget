@@ -175,9 +175,10 @@ public final class BeepHelper {
     /* ==================== 自定义音频文件 ==================== */
 
     private static void playUri(final Context c, final String uriStr) {
+        MediaPlayer mp = null;
         try {
             Uri uri = Uri.parse(uriStr);
-            final MediaPlayer mp = new MediaPlayer();
+            mp = new MediaPlayer();
             mp.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -195,6 +196,10 @@ public final class BeepHelper {
             mp.prepareAsync();
             CtrlLog.i(TAG, "【提示音】自定义音频异步准备：" + uriStr);
         } catch (Throwable t) {
+            // v1.9.70：setDataSource/prepareAsync 抛异常时释放 MediaPlayer，避免泄漏原生资源
+            if (mp != null) {
+                try { mp.release(); } catch (Throwable ignored) {}
+            }
             CtrlLog.w(TAG, "【提示音】自定义音频加载失败（已忽略）：" + t.getMessage());
         }
     }

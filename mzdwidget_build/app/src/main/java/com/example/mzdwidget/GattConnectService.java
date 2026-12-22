@@ -74,6 +74,9 @@ public class GattConnectService extends Service {
     private volatile long lastConnectAt = 0L;
 
     private volatile String note = "初始化";
+    /** v1.9.70：上一次已推送的通知标题/正文，内容未变时跳过 notify（tick 每秒执行一次，原实现每秒刷通知） */
+    private String lastNotifTitle = "";
+    private String lastNotifText = "";
 
     private final BluetoothGattCallback gattCb = new BluetoothGattCallback() {
         @Override
@@ -289,7 +292,11 @@ public class GattConnectService extends Service {
             return START_NOT_STICKY;
         }
         // 前台服务：5 秒内必须调用
-        try { startForeground(NOTIF_ID, buildNotification()); }
+        String nt = notifTitle();
+        String nx = notifText();
+        lastNotifTitle = nt;
+        lastNotifText = nx;
+        try { startForeground(NOTIF_ID, buildNotification(nt, nx)); }
         catch (Exception e) { Log.w(TAG, "【GATT】前台启动失败：" + e.getMessage()); }
 
         // 唯一真相源自检：用户已切到 BLE / 关闭方案 / 撤销蓝牙权限时立即自停。
@@ -339,15 +346,28 @@ public class GattConnectService extends Service {
     }
 
     private void refreshNotification() {
-        try { nm.notify(NOTIF_ID, buildNotification()); } catch (Exception ignored) { }
+        try {
+            String title = notifTitle();
+            String text = notifText();
+            if (title.equals(lastNotifTitle) && text.equals(lastNotifText)) return;
+            lastNotifTitle = title;
+            lastNotifText = text;
+            nm.notify(NOTIF_ID, buildNotification(title, text));
+        } catch (Exception ignored) { }
     }
 
-    private Notification buildNotification() {
+    private String notifTitle() {
+        return "GATT 连接判定 · " + (connected ? "设备已连接" : "设备已断开");
+    }
+
+    private String notifText() {
+        return note + "\n" + Prefs.btName(getApplicationContext());
+    }
+
+    private Notification buildNotification(String title, String text) {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-        String title = "GATT 连接判定 · " + (connected ? "设备已连接" : "设备已断开");
-        String text = note + "\n" + (Prefs.btName(getApplicationContext()));
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
             b = new Notification.Builder(this, CHANNEL_ID);

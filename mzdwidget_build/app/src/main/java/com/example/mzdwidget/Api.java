@@ -403,11 +403,15 @@ public final class Api {
 
     private static String readAll(InputStream is) throws Exception {
         if (is == null) return "";
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[4096];
-        int n;
-        while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
-        is.close();
-        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            // v1.9.70：读异常时也关闭流，避免连接/FD 泄漏
+            try { is.close(); } catch (Exception ignored) { }
+        }
     }
 }
