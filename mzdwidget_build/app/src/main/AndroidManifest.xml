@@ -46,6 +46,14 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
 
+        <!-- 一键启动确认页：桌面组件点击后弹出，确认后才执行，exported=false 只允许本应用 PendingIntent 打开 -->
+        <activity
+            android:name=".SmartStartConfirmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/ConfirmTheme" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

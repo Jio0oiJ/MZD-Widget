@@ -234,7 +234,7 @@ public class CarWidget extends AppWidgetProvider {
         rv.setTextViewText(R.id.tv_status, status);
         rv.setTextColor(R.id.tv_status, statusColor);
 
-        rv.setOnClickPendingIntent(R.id.btn_smart_start, actionIntent(c, ACTION_SMART_START, 1));
+        rv.setOnClickPendingIntent(R.id.btn_smart_start, smartStartConfirmIntent(c));
         rv.setOnClickPendingIntent(R.id.btn_unlock, cmdIntent(c, Api.CMD_UNLOCK, 2));
         rv.setOnClickPendingIntent(R.id.btn_lock, cmdIntent(c, Api.CMD_LOCK, 3));
         rv.setOnClickPendingIntent(R.id.btn_stall, cmdIntent(c, Api.CMD_STALL, 4));
@@ -257,6 +257,16 @@ public class CarWidget extends AppWidgetProvider {
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (android.os.Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(c, req, i, flags);
+    }
+
+    /** 一键启动+解锁：先弹确认页，确认后才下发指令（v1.9.76） */
+    private static PendingIntent smartStartConfirmIntent(Context c) {
+        Intent i = new Intent(c, SmartStartConfirmActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (android.os.Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(c, 1, i, flags);
     }
 
     private static PendingIntent cmdIntent(Context c, String cmd, int req) {
