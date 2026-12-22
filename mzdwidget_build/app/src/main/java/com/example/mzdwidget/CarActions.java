@@ -82,8 +82,8 @@ public final class CarActions {
                 return;
             } catch (Exception e) {
                 last = e;
-                // 401 鉴权失效、HTTP 4xx（408/429 除外）属请求本身错误，重发无意义；
-                // 其余网络超时 / HTTP 5xx / 服务异常才重发（v1.9.70 细化）
+                // v1.9.71：只有 401 鉴权失效不重发；超时、无信号、HTTP 4xx/5xx 一律重发。
+                // 手机常没信号，弱网下代理/服务端可能返回 4xx（408/499 等），一律按可恢复处理。
                 if (!shouldRetrySend(e)) throw e;
                 if (attempt == CMD_SEND_MAX_ATTEMPTS) break;
                 long delay = (attempt == 1) ? CMD_SEND_RETRY_DELAY_1_MS : CMD_SEND_RETRY_DELAY_2_MS;
@@ -104,21 +104,11 @@ public final class CarActions {
         throw last;
     }
 
-    /** 指令发送失败后是否值得重发：401 与 4xx（408 超时 / 429 限流除外）不重发。 */
+    /** 指令发送失败后是否值得重发：仅 401 鉴权失效不重发（v1.9.71 恢复 4xx 重发）。 */
     private static boolean shouldRetrySend(Exception e) {
         String em = e == null ? null : e.getMessage();
         if (em == null) return true;
         if (em.contains("业务码 401") || em.contains("HTTP 401")) return false;
-        if (em.startsWith("HTTP ")) {
-            int i = 5;
-            while (i < em.length() && Character.isDigit(em.charAt(i))) i++;
-            if (i > 5) {
-                try {
-                    int code = Integer.parseInt(em.substring(5, i));
-                    if (code >= 400 && code < 500 && code != 408 && code != 429) return false;
-                } catch (NumberFormatException ignored) { }
-            }
-        }
         return true;
     }
 
