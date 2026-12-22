@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
     private final ConcurrentHashMap<String, PickedDevice> picked = new ConcurrentHashMap<>();
     private ProgressDialog pickDialog;
     private AlertDialog pickResultDialog;
+    private Runnable pickTimeoutRun; // v1.9.68：选设备 12 秒超时任务，取消扫描时可一并撤掉
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -848,7 +849,14 @@ public class MainActivity extends Activity {
         refreshBtWifiState();
         BtWifiGuard.apply(this); // 回前台复核一次，防后台网络回调漏送
         try {
-            registerReceiver(wearDiagReceiver, new IntentFilter(WearRelayService.ACTION_WEAR_DIAG));
+            // v1.9.68：targetSdk 34 在 Android 14+ 注册非系统广播必须带导出标记，
+            // 否则抛 SecurityException（原写法被静默吞掉 → 手环诊断结果永远收不到）。
+            IntentFilter wf = new IntentFilter(WearRelayService.ACTION_WEAR_DIAG);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(wearDiagReceiver, wf, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(wearDiagReceiver, wf);
+            }
         } catch (Exception ignored) { }
     }
 
@@ -930,7 +938,13 @@ public class MainActivity extends Activity {
         pickDialog = new ProgressDialog(this);
         pickDialog.setTitle("扫描蓝牙设备");
         pickDialog.setMessage("正在扫描周边设备，约 12 秒…");
-        pickDialog.setCancelable(false);
+        // v1.9.68：允许取消（原来强制不可取消，误点要干等 12 秒）
+        pickDialog.setCancelable(true);
+        pickDialog.setCanceledOnTouchOutside(false);
+        pickDialog.setOnCancelListener(d -> {
+            stopPickScan();
+            logMsg("已取消蓝牙扫描");
+        });
         pickDialog.show();
 
         try {
@@ -940,7 +954,8 @@ public class MainActivity extends Activity {
         } catch (SecurityException e) { dismissPick(); logMsg("无扫描权限，请授予后重试"); return; }
         catch (Exception e) { dismissPick(); logMsg("启动扫描失败：" + e.getMessage()); return; }
 
-        ui.postDelayed(() -> {
+        pickTimeoutRun = () -> {
+            pickTimeoutRun = null;
             // 12 秒内用户可能已返回/旋转屏幕：Activity 已销毁时绝不能弹 Dialog，
             // 否则以已销毁 Activity 为 Context show() 会抛 BadTokenException 崩溃。
             if (isFinishing() || isDestroyed()) return;
@@ -994,7 +1009,8 @@ public class MainActivity extends Activity {
                         dlg.dismiss();
                     }));
             dlg.show();
-        }, BLE_PICK_MS);
+        };
+        ui.postDelayed(pickTimeoutRun, BLE_PICK_MS);
     }
 
     /** 统一落盘选中设备：列表点选与手动输入共用同一路径，必要时重启后台扫描服务 */
@@ -1010,6 +1026,10 @@ public class MainActivity extends Activity {
     }
 
     private void stopPickScan() {
+        if (pickTimeoutRun != null) {
+            ui.removeCallbacks(pickTimeoutRun);
+            pickTimeoutRun = null;
+        }
         if (pickScanner != null) {
             try { pickScanner.stopScan(pickCb); } catch (Exception ignored) { }
         }

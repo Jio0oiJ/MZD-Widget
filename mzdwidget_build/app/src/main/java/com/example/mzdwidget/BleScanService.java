@@ -83,17 +83,8 @@ public class BleScanService extends Service {
     private static final long NO_RESULT_RESTART_MS = 60 * 1000L;
     /** 扫描失败后的退避重启，>=10 秒可避开「30 秒内 5 次」注册限制 */
     private static final long FAIL_RETRY_MS = 10000L;
-    /**
-     * 亮屏后的「重新确认」宽限期。熄屏期间冻结离开判定，亮屏后先给扫描 10 秒
-     * 重新发现目标；若目标其实一直在旁边，present 不会被翻转，也就不会误发解锁。
-     */
-    private static final long SCREEN_ON_GRACE_MS = 10000L;
-    /**
-     * 熄屏时离开判定固定放宽到 90 秒（不随用户设置的阈值缩放）。
-     * 熄屏/Doze 会压低 BLE 扫描占空比，几十秒无回调属正常漏扫，
-     * 不足以证明目标已离开；亮屏后立即恢复用户设置的阈值。
-     */
-    private static final long AWAY_SCREEN_OFF_MS = 90 * 1000L;
+    /** v1.9.68：离开上锁失败（弱网/车况未知）后的重试间隔，与 10 秒指令窗口共用 */
+    private static final long LOCK_RETRY_MS = 10000L;
     /** 在场状态持久化文件：进程被 MIUI 杀掉重建后，不把「恢复扫描」当成重新靠近 */
     private static final String PRESENCE_PREFS = "mzd_ble_presence";
 
@@ -136,9 +127,11 @@ public class BleScanService extends Service {
     private volatile long lastNotifAt = 0L;
     private volatile String activeFilterKey = "";
 
-    /** 屏幕状态：熄屏时冻结「离开」判定，防止 BLE 漏扫被误认成设备离开 */
+    /** 屏幕状态：仅用于通知栏显示（v1.9.20 起离开判定由去抖趋势驱动，不再按屏幕状态冻结） */
     private volatile boolean screenOn = true;
-    private volatile long screenOnAt = 0L;
+    /** v1.9.68：离开上锁失败后待重试标记与下次重试时刻（设备已远离、不会有扫描回调，靠看门狗重试） */
+    private volatile boolean lockRetryPending = false;
+    private volatile long lockRetryAt = 0L;
     /** 蓝牙关→开等同于一次「重新发现」，同样需要宽限期，否则旧 lastSeen 会立刻误判离开 */
     private volatile boolean lastBtOn = true;
     private SharedPreferences presencePrefs;
@@ -217,6 +210,8 @@ public class BleScanService extends Service {
             if (valid && !stopped) {
                 int trend = onRssiSample(now, rssi);
                 if (trend == TREND_STRONG && !present && tryClaimActionWindow(now)) {
+                    lockRetryPending = false; // v1.9.68：设备又回来了，取消待重试的上锁
+                    lockRetryAt = 0L;
                     setPresent(true);
                     diagUnlock.incrementAndGet();
                     diagLastEvent = "去抖均值达标(" + Math.round(lastSmoothRssi) + "≥" + threshold + ")→解锁";
@@ -240,6 +235,8 @@ public class BleScanService extends Service {
                 } else if (trend == TREND_WEAK && present && tryClaimActionWindow(now)) {
                     setPresent(false);
                     clearTrend();
+                    lockRetryPending = false;
+                    lockRetryAt = 0L;
                     diagLock.incrementAndGet();
                     int lockThreshold = Prefs.btLockRssiThreshold(getApplicationContext());
                     diagLastEvent = "去抖均值走低(" + Math.round(lastSmoothRssi) + "<上锁" + lockThreshold + ")→上锁";
@@ -250,7 +247,20 @@ public class BleScanService extends Service {
                     new Thread(() -> {
                         if (stopped) return; // v1.9.21：STOP 后不再发锁车指令
                         CarActions.onBleAbsent(getApplicationContext(),
-                            (ok, msg) -> { if (!stopped) onActionResult(ok, msg); });
+                            (ok, msg) -> {
+                                if (stopped) return;
+                                // v1.9.68：上锁失败（弱网/车况未知/未确认熄火）时设备已远离、
+                                // 不再有扫描回调，原实现此后再无重试。这里登记待重试，由看门狗
+                                // 按 LOCK_RETRY_MS 再次走同一 onBleAbsent（仍受发动机闸与 10 秒窗口约束）。
+                                if (ok) {
+                                    lockRetryPending = false;
+                                    lockRetryAt = 0L;
+                                } else {
+                                    lockRetryPending = true;
+                                    lockRetryAt = System.currentTimeMillis() + LOCK_RETRY_MS;
+                                }
+                                onActionResult(ok, msg);
+                            });
                     }, "mzd-ble-absent").start();
                 }
             }
@@ -295,7 +305,6 @@ public class BleScanService extends Service {
                 scanWakeLock.setReferenceCounted(false);
             }
         } catch (Exception e) { screenOn = true; scanWakeLock = null; }
-        screenOnAt = System.currentTimeMillis();
         IntentFilter sf = new IntentFilter();
         sf.addAction(Intent.ACTION_SCREEN_ON);
         sf.addAction(Intent.ACTION_SCREEN_OFF);
@@ -385,7 +394,6 @@ public class BleScanService extends Service {
                 screenOn = false;
             } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
                 screenOn = true;
-                screenOnAt = now;
                 // 亮屏时把扫描自愈计时重置，给重新发现留足窗口
                 lastResultAt = now;
                 // v1.9.19：熄屏期间采样不连续，亮屏后重新累积趋势，避免跨态误判。
@@ -502,15 +510,15 @@ public class BleScanService extends Service {
             lastBtOn = btOn;
             if (btOn) {
                 lastResultAt = now;
-                screenOnAt = now;
                 // v1.9.19：蓝牙关→开期间没有连续采样，重新建立趋势。
                 clearTrend();
             }
         }
 
         // v1.9.58：全局 WiFi 节电闸门 + 登录状态复核（网络回调丢失时的兜底）。
-        // 任一不满足即停服：不再扫描、不持唤醒锁、不继续任何离开判定。
-        if (!BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this)) {
+        // v1.9.68：补上方案复核（autoMode 已切到 GATT/关闭时自停；原实现只查 WiFi/登录，
+        // 一旦 ACTION_STOP 丢失，BLE 服务会一直扫下去）。任一不满足即停服。
+        if (!BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this) || !Prefs.btEnabled(this)) {
             stopped = true;
             stopScanInternal();
             clearTrend();
@@ -544,6 +552,27 @@ public class BleScanService extends Service {
                 }
                 restartScan(false);
             }
+        }
+        // v1.9.68：离开上锁失败后的重试。设备已远离、不再有扫描回调，靠看门狗定时补发；
+        // 仍走同一个 onBleAbsent（实时查车况、发动机运行/未知不锁、10 秒窗口约束），
+        // 直到成功或设备回来（TREND_STRONG 触发靠近时清掉标记）。
+        if (!present && lockRetryPending && !stopped && btOn && scanning
+                && now >= lockRetryAt && tryClaimActionWindow(now)) {
+            lockRetryAt = now + LOCK_RETRY_MS;
+            CtrlLog.i(TAG, "【上锁重试】上次上锁未成功，重新判定离开上锁");
+            new Thread(() -> {
+                if (stopped) return;
+                CarActions.onBleAbsent(getApplicationContext(), (ok, msg) -> {
+                    if (stopped) return;
+                    if (ok) {
+                        lockRetryPending = false;
+                        lockRetryAt = 0L;
+                    } else {
+                        lockRetryAt = System.currentTimeMillis() + LOCK_RETRY_MS;
+                    }
+                    onActionResult(ok, msg);
+                });
+            }, "mzd-ble-absent-retry").start();
         }
         // v1.9.24：只有真正在扫描时才续保活锁。上面节电闸门/蓝牙关/非扫描分支
         // 要么已 return、要么 stopScanInternal 已放锁，这里 acquire 不会在这些状态下误持。

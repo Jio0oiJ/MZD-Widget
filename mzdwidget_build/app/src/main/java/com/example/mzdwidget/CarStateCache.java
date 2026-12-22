@@ -217,6 +217,11 @@ public final class CarStateCache {
             beepExpectCmd = cmd;
             beepExpectAt = SystemClock.elapsedRealtime();
             beepExpectEpoch = epoch;
+            // v1.9.68：登记期望的同时重开 20 秒快刷窗口。原来只依赖调用方在发指令前 trigger()，
+            // 一旦指令重发/网络慢导致耗时超过 20 秒窗口，窗口过期后快刷停止，提示音要等到
+            // 下一轮标准查询（最长 10 分钟）才可能响，甚至超时作废。
+            lastTriggerAt = beepExpectAt;
+            lock.notifyAll();
         }
         CtrlLog.i(TAG, "【提示音】已登记指令期望：" + (Api.CMD_UNLOCK.equals(cmd) ? "解锁" : "上锁")
                 + "，等待快刷确认目标门态");

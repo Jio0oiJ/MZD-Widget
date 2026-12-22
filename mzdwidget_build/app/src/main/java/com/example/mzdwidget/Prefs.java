@@ -169,12 +169,20 @@ public final class Prefs {
     }
     public static boolean btEnabled(Context c) { return autoMode(c) == 1; }
 
-    /* ===== v1.9.57：全局 WiFi 节电闸门（与 BLE/GATT 方案无关，默认开） ===== */
+    /* ===== v1.9.57：全局 WiFi 节电闸门（与 BLE/GATT 方案无关，默认开） =====
+     * v1.9.68：改存 btPrefs（原来存在主 sp，退出登录 Prefs.clear() 会把用户关掉的
+     * 开关重置回默认开）。首次读取时从旧 sp 迁移一次，旧键删除。 */
     public static boolean btWifiSaveEnabled(Context c) {
-        return sp(c).getBoolean(K_BT_WIFI_SAVE, true);
+        SharedPreferences p = btPrefs(c);
+        if (p.contains(K_BT_WIFI_SAVE)) return p.getBoolean(K_BT_WIFI_SAVE, true);
+        SharedPreferences old = sp(c);
+        boolean v = old.contains(K_BT_WIFI_SAVE) ? old.getBoolean(K_BT_WIFI_SAVE, true) : true;
+        p.edit().putBoolean(K_BT_WIFI_SAVE, v).apply();
+        if (old.contains(K_BT_WIFI_SAVE)) old.edit().remove(K_BT_WIFI_SAVE).apply();
+        return v;
     }
     public static void setBtWifiSaveEnabled(Context c, boolean enabled) {
-        sp(c).edit().putBoolean(K_BT_WIFI_SAVE, enabled).apply();
+        btPrefs(c).edit().putBoolean(K_BT_WIFI_SAVE, enabled).apply();
     }
 
     /* ===== v1.9.59：自动上锁双按（BLE/GATT 两套方案共用，默认关） ===== */

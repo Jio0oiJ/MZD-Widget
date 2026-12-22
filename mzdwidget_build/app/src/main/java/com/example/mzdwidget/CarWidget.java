@@ -413,18 +413,4 @@ public class CarWidget extends AppWidgetProvider {
             // 重绘失败不能反向把刷新广播搞崩（否则点击后既不变也不报错）
         }
     }
-
-    private static String label(String cmd) {
-        if (Api.CMD_UNLOCK.equals(cmd)) return "解锁";
-        if (Api.CMD_LOCK.equals(cmd)) return "上锁";
-        if (Api.CMD_STALL.equals(cmd)) return "熄火";
-        if (Api.CMD_SEARCH.equals(cmd)) return "寻车";
-        return cmd;
-    }
-
-    private static String shortErr(Exception e) {
-        String m = e.getMessage();
-        if (m == null || m.isEmpty()) m = e.toString();
-        return m.length() > 40 ? m.substring(0, 40) : m;
-    }
 }
