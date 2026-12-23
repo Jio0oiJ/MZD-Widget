@@ -45,6 +45,10 @@ public class A11yWatchdogReceiver extends BroadcastReceiver {
         }
         schedule(app);
 
+        // v1.9.78：闹钟把进程唤醒后先对齐 BLE/GATT 前台服务（服务被杀后的自愈路径之一），
+        // 再在后台线程做无障碍权限检查/找回。放在主线程先执行，避免被 su 的 30 秒阻塞推迟。
+        try { BtWifiGuard.apply(app); } catch (Exception ignored) { }
+
         // su 最长 30 秒，必须在后台线程；goAsync 让广播完成前不被系统回收
         final PendingResult pr = goAsync();
         new Thread(() -> {
@@ -67,8 +71,16 @@ public class A11yWatchdogReceiver extends BroadcastReceiver {
             PendingIntent pi = PendingIntent.getBroadcast(c, REQ, i, flags);
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + CHECK_MS, pi);
+            long triggerAt = SystemClock.elapsedRealtime() + CHECK_MS;
+            // v1.9.78：有精确闹钟权限时用 setExactAndAllowWhileIdle——唤醒更准，且
+            // 属于「精确闹钟」豁免，广播里重启前台服务不会被 Android 12+ 后台限制拦截
+            if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
         } catch (Exception e) {
             CtrlLog.w(TAG, "【Root找回守护】排程失败：" + e.getMessage());
         }

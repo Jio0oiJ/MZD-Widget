@@ -691,11 +691,27 @@
                     android:textColor="#444444" android:layout_marginTop="14dp" />
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="需设备已 Root 且已授权本 App。每 10 分钟检查一次，权限被清掉时自动写回；仅对你曾手动授权过无障碍的设备生效。强行停止 App 后系统不再唤醒，需重新打开 App 或重启。"
+                    android:text="需设备已 Root 且已授权本 App。每 10 分钟检查一次：权限被清掉时自动写回；授权还在但服务长时间无心跳（被杀后系统没重新绑定）时用 Root 强制重绑。仅对你曾手动授权过无障碍的设备生效。强行停止 App 后系统不再唤醒，需重新打开 App 或重启。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="2dp" />
                 <Button android:id="@+id/btn_a11y_restore"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="立即检查并找回" android:textSize="13sp"
+                    android:backgroundTint="#607080" android:textColor="#FFFFFF"
+                    android:layout_marginTop="6dp" />
+
+                <!-- ===== v1.9.78：系统级保活设置（HyperOS 杀后台主要靠这几项） ===== -->
+                <TextView
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="HyperOS/MIUI 必做三项（否则无障碍也会被系统清理）：\n1. 点下方「忽略电池优化」并允许；\n2. 应用信息 → 省电策略 → 无限制；\n3. 应用信息 → 自启动 → 允许；最近任务里下拉锁定本 App。"
+                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="12dp" />
+                <Button android:id="@+id/btn_ignore_battery"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="忽略电池优化（推荐）" android:textSize="13sp"
+                    android:backgroundTint="#2E7D6B" android:textColor="#FFFFFF"
+                    android:layout_marginTop="6dp" />
+                <Button android:id="@+id/btn_app_info"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="打开应用信息（自启动 / 省电策略 / 锁定后台）" android:textSize="13sp"
                     android:backgroundTint="#607080" android:textColor="#FFFFFF"
                     android:layout_marginTop="6dp" />
 

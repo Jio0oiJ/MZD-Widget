@@ -26,6 +26,9 @@ public final class Prefs {
     // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
     private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
     private static final String K_A11Y_EVER_ON = "a11y_ever_on";
+    // v1.9.78：无障碍服务存活心跳（最后一次 onServiceConnected/recheck 的时间）与强制重绑时间
+    private static final String K_A11Y_ALIVE_AT = "a11y_alive_at";
+    private static final String K_A11Y_REBIND_AT = "a11y_rebind_at";
     private static final String K_WEAR_ENABLED = "wear_enabled"; // v1.9.25 手环遥控开关（默认关）
     private static final String K_BT_RSSI = "bt_rssi_threshold"; // BLE 解锁信号阈值（dBm，负整数）
     private static final String K_BT_LOCK_RSSI = "bt_lock_rssi_threshold"; // v1.9.22 BLE 上锁信号阈值（dBm，负整数，独立滞回）
@@ -209,6 +212,20 @@ public final class Prefs {
     }
     public static void setA11yEverOn(Context c, boolean on) {
         btPrefs(c).edit().putBoolean(K_A11Y_EVER_ON, on).apply();
+    }
+    /** v1.9.78：记录无障碍服务最近一次确认存活（服务连接 / 周期 recheck） */
+    public static void touchA11yAlive(Context c) {
+        btPrefs(c).edit().putLong(K_A11Y_ALIVE_AT, System.currentTimeMillis()).apply();
+    }
+    public static long a11yAliveAt(Context c) {
+        return btPrefs(c).getLong(K_A11Y_ALIVE_AT, 0L);
+    }
+    /** v1.9.78：上次用 Root 强制重绑无障碍的时间，防短时间反复开关 */
+    public static long a11yRebindAt(Context c) {
+        return btPrefs(c).getLong(K_A11Y_REBIND_AT, 0L);
+    }
+    public static void setA11yRebindAt(Context c, long at) {
+        btPrefs(c).edit().putLong(K_A11Y_REBIND_AT, at).apply();
     }
 
     /** v1.9.25：手环遥控开关，默认关闭，需用户主动开启 */

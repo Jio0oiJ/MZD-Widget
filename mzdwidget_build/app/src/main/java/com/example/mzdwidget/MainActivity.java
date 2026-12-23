@@ -210,6 +210,9 @@ public class MainActivity extends Activity {
                 });
             }, "mzd-a11y-manual").start();
         });
+        // v1.9.78：HyperOS 系统侧保活设置入口
+        findViewById(R.id.btn_ignore_battery).setOnClickListener(v -> requestIgnoreBatteryOpt());
+        findViewById(R.id.btn_app_info).setOnClickListener(v -> openAppDetails());
         tvBtDevice = findViewById(R.id.tv_bt_device);
         tvBleDiag = findViewById(R.id.tv_ble_diag);
         refreshBleDiagText();
@@ -820,6 +823,34 @@ public class MainActivity extends Activity {
 
     private static String hex(int argb) {
         return String.format("#%06X", argb & 0xFFFFFF);
+    }
+
+    /** v1.9.78：一键请求忽略电池优化（Doze 白名单），HyperOS 仍需手动把省电策略设为无限制 */
+    private void requestIgnoreBatteryOpt() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                logMsg("已在电池优化白名单内，无需重复设置");
+                return;
+            }
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            logMsg("无法打开电池优化弹窗（" + e.getMessage() + "），已改为打开应用信息");
+            openAppDetails();
+        }
+    }
+
+    /** v1.9.78：打开本应用系统信息页（自启动、省电策略在这个入口附近） */
+    private void openAppDetails() {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            logMsg("无法打开应用信息：" + e.getMessage());
+        }
     }
 
     /** 无障碍保活按钮状态：从系统设置返回后需实时刷新 */

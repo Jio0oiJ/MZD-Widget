@@ -28,6 +28,7 @@ public class MzdAccessibilityService extends AccessibilityService {
     private final Runnable recheck = new Runnable() {
         @Override public void run() {
             try {
+                Prefs.touchA11yAlive(getApplicationContext()); // v1.9.78：心跳，供外部守护判断服务是否真的在线
                 // v1.9.57：按用户保存的方案 + 全局 WiFi 节电闸门对齐服务；
                 // 连 WiFi 时不补启，WiFi 断开后的恢复由网络回调或这里兜底完成。
                 BtWifiGuard.apply(getApplicationContext());
@@ -44,9 +45,13 @@ public class MzdAccessibilityService extends AccessibilityService {
         Log.i(TAG, "无障碍保活已连接（仅保活，不读屏幕/不点击）");
         // v1.9.60：记下「用户确曾授权过」，Root 找回只对此类设备生效；同时补排守护闹钟
         Prefs.setA11yEverOn(getApplicationContext(), true);
+        Prefs.touchA11yAlive(getApplicationContext()); // v1.9.78
         A11yWatchdogReceiver.schedule(getApplicationContext());
         main.removeCallbacks(recheck);
         main.postDelayed(recheck, RECHECK_MS);
+        // v1.9.78：系统重新绑定无障碍（进程曾被杀的典型恢复路径）时立即对齐前台服务，
+        // 不再等首个 10 分钟 recheck
+        try { BtWifiGuard.apply(getApplicationContext()); } catch (Exception ignored) { }
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* 不处理任何事件 */ }

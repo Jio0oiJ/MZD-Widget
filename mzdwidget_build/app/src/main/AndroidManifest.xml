@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v1.9.78：保活页「忽略电池优化」一键加白名单 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 20 秒快刷由系统精确闹钟驱动，App 进程被回收也能继续（API 31+）。
          只用 SCHEDULE_EXACT_ALARM：CarWidget 已用 canScheduleExactAlarms() 判断并降级到
          setAndAllowWhileIdle。USE_EXACT_ALARM 会无条件获得精确闹钟权限且限闹钟/日历类应用，
