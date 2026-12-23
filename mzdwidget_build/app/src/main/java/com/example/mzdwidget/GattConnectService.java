@@ -55,6 +55,12 @@ public class GattConnectService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private volatile boolean stopped = false;
+    /**
+     * v1.9.80：WiFi 节电暂停态。连 WiFi 不再停服销毁（停服后后台 startForegroundService 会被系统拦，
+     * 断开 WiFi 拉不起来，通知也不回来），改为前台服务常驻 + 暂停连接/重连/判定，
+     * tick 每秒复核闸门，断开 WiFi 自动恢复（状态重置口径等同旧版停服后重启）。
+     */
+    private volatile boolean paused = false;
     private BluetoothAdapter adapter;
     private BluetoothGatt gatt;
     private NotificationManager nm;
@@ -82,7 +88,9 @@ public class GattConnectService extends Service {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             main.post(() -> {
-                if (stopped) return;
+                if (stopped || paused) return;
+                // v1.9.80：丢弃旧连接的迟到回调（暂停关闭/重连后旧 gatt 才回调），避免污染新连接状态
+                if (g == null || g != gatt) return;
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     if (!connected) {
                         connected = true;
@@ -125,6 +133,16 @@ public class GattConnectService extends Service {
                 stopByPolicy("tick 复核：方案已非 GATT 或权限缺失");
                 return;
             }
+            // v1.9.80：WiFi 节电闸门改为暂停常驻——连 WiFi 不断开 GATT 后不再停服，
+            // 关连接（先置 paused 拦截断开回调，绝不误判离开上锁）、不重连、不判定；
+            // 前台服务与通知保留，闸门放行后下一拍自动恢复连接。
+            boolean gateAllowed = BtWifiGuard.bluetoothAllowed(getApplicationContext());
+            if (!gateAllowed) {
+                if (!paused) enterWifiPause();
+                main.postDelayed(this, TICK_MS);
+                return;
+            }
+            if (paused) exitWifiPause();
             try {
                 long now = android.os.SystemClock.elapsedRealtime();
                 String mac = Prefs.btMac(getApplicationContext());
@@ -211,15 +229,50 @@ public class GattConnectService extends Service {
         return BtPerms.granted(this);
     }
 
-    /** 方案/权限/全局 WiFi 节电闸门变化：停服，杜绝僵尸服务继续连接或下发指令 */
+    /** 方案/权限/登录变化：停服，杜绝僵尸服务继续连接或下发指令（v1.9.80：WiFi 节电改暂停，不再停服） */
     private boolean shouldStop() {
-        return Prefs.autoMode(this) != 2 || !hasPermission()
-                || !BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this);
+        return Prefs.autoMode(this) != 2 || !hasPermission() || !Prefs.isLoggedIn(this);
+    }
+
+    /**
+     * v1.9.80：进入 WiFi 节电暂停。先置 paused 再关 gatt，断开回调被 paused 拦截；
+     * 状态清成「未连接/未触发」，通知保留并显示暂停文案。
+     */
+    private void enterWifiPause() {
+        paused = true;
+        note = "WiFi 节电暂停中：已连 WiFi，断开后自动恢复";
+        if (gatt != null) {
+            try { gatt.close(); } catch (Exception ignored) { }
+            gatt = null;
+        }
+        connected = false;
+        everConnected = false;
+        presentFired = true;
+        absentFired = true;
+        Log.i(TAG, "【GATT】已连 WiFi，暂停连接/重连（前台服务与通知保留）");
+        refreshNotification();
+    }
+
+    /** v1.9.80：断开 WiFi 退出暂停；重置口径与旧版停服后 onStartCommand 重启完全一致 */
+    private void exitWifiPause() {
+        paused = false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        stateSinceAt = now;
+        lastConnectAt = 0L;
+        lastActionAt = 0L;
+        connected = false;
+        everConnected = false;
+        presentFired = false;
+        absentFired = false;
+        note = "已断开 WiFi，恢复连接目标设备";
+        Log.i(TAG, "【GATT】已断开 WiFi，恢复连接/判定");
+        refreshNotification();
     }
 
     private void stopByPolicy(String reason) {
         Log.i(TAG, "【GATT】" + reason + "，自停");
         stopped = true;
+        paused = false;
         main.removeCallbacksAndMessages(null);
         if (gatt != null) {
             try { gatt.close(); } catch (Exception ignored) { }
@@ -232,10 +285,10 @@ public class GattConnectService extends Service {
     /** 靠近判定：GATT 独立安全阀门，后台线程执行（实时查车况是网络请求，禁止主线程） */
     private void triggerPresent() {
         new Thread(() -> {
-            if (stopped) return; // 线程调度期间用户可能已切方案/停服
+            if (stopped || paused) return; // 线程调度期间用户可能已切方案/停服/进入 WiFi 暂停
             CarActions.onGattPresent(getApplicationContext(), (ok, msg) -> {
                 main.post(() -> {
-                    if (stopped) return; // 网络等待期间可能已停服，回调不得再改状态或下发
+                    if (stopped || paused) return; // 网络等待期间可能已停服/WiFi 暂停，回调不得再改状态或下发
                     CtrlLog.i(TAG, "【GATT靠近】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
                     note = "靠近判定：" + msg;
                     // ok=false = 车况查询失败/状态未知待重试：复位，让下次稳定判定能再触发
@@ -254,10 +307,10 @@ public class GattConnectService extends Service {
     /** 离开判定：GATT 独立安全阀门，后台线程执行 */
     private void triggerAbsent() {
         new Thread(() -> {
-            if (stopped) return;
+            if (stopped || paused) return;
             CarActions.onGattAbsent(getApplicationContext(), (ok, msg) -> {
                 main.post(() -> {
-                    if (stopped) return;
+                    if (stopped || paused) return;
                     CtrlLog.i(TAG, "【GATT离开】" + (ok ? "判定完成" : "跳过待重试") + "：" + msg);
                     note = "离开判定：" + msg;
                     if (!ok) {
@@ -284,8 +337,9 @@ public class GattConnectService extends Service {
         if (ACTION_STOP.equals(action)) {
             Log.i(TAG, "【GATT】收到停止指令");
             // v1.9.57：先置停止标志并断开 GATT，避免关连接产生的 DISCONNECTED 回调
-            // 被误判成「离开」下发上锁指令（节电停服/切方案都走这里）。
+            // 被误判成「离开」下发上锁指令（切方案/关闭走这里）。
             stopped = true;
+            paused = false;
             main.removeCallbacksAndMessages(null);
             if (gatt != null) {
                 try { gatt.close(); } catch (Exception ignored) { }
@@ -312,6 +366,7 @@ public class GattConnectService extends Service {
 
         // 新实例 onCreate 已初始化；此处重置状态仅用于服务被复用重新 START 的情况
         stopped = false;
+        paused = false;
         stateSinceAt = android.os.SystemClock.elapsedRealtime();
         everConnected = false;
         presentFired = false;
@@ -319,6 +374,7 @@ public class GattConnectService extends Service {
         lastActionAt = 0L;
         lastConnectAt = 0L;
         main.removeCallbacksAndMessages(null);
+        if (!BtWifiGuard.bluetoothAllowed(this)) enterWifiPause();
         main.post(tick);
         Log.i(TAG, "【GATT】服务启动");
         return START_STICKY;
@@ -327,6 +383,7 @@ public class GattConnectService extends Service {
     @Override
     public void onDestroy() {
         stopped = true;
+        paused = false;
         main.removeCallbacksAndMessages(null);
         if (gatt != null) {
             try { gatt.close(); } catch (Exception ignored) { }
@@ -361,6 +418,7 @@ public class GattConnectService extends Service {
     }
 
     private String notifTitle() {
+        if (paused) return "GATT 连接判定 · WiFi 节电暂停";
         return "GATT 连接判定 · " + (connected ? "设备已连接" : "设备已断开");
     }
 

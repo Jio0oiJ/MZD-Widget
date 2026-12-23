@@ -86,40 +86,47 @@ public final class BtWifiGuard {
     }
 
     /**
-     * 按「用户方案 + 节电闸门 + 设备/权限」对齐实际运行的服务，幂等。
+     * 按「用户方案 + 设备/权限」对齐实际运行的服务，幂等。
      * 用 ActivityManager 查本进程服务是否在跑：避免重复 start 重置 BLE 在场状态 /
      * GATT 稳定计时；服务被系统回收后再次 apply 也能补启。
+     *
+     * v1.9.80：WiFi 节电闸门不再决定服务启停——连 WiFi 时服务照样常驻（前台服务 + 通知保留，
+     * 内部进入暂停态不做任何蓝牙操作），断开 WiFi 由服务自己的看门狗 1 秒内自动恢复。
+     * 原因：停服后进程被回收、后台 startForegroundService 又被 Android 12+ 拦截，
+     * 断开 WiFi 时无法重启服务，表现为通知消失且不再监控，只能重开主界面。
      */
     public static void apply(Context c) {
         Context app = c.getApplicationContext();
         int mode = Prefs.autoMode(app);
         String mac = Prefs.btMac(app);
         boolean deviceReady = mac != null && !mac.isEmpty() && BtPerms.granted(app) && Prefs.isLoggedIn(app);
-        boolean allowed = bluetoothAllowed(app); // 未开启节电选项时恒为 true
-        boolean wantBle = allowed && mode == 1 && deviceReady;
-        boolean wantGatt = allowed && mode == 2 && deviceReady;
+        boolean allowed = bluetoothAllowed(app); // 仅用于日志说明，不再拦截服务启动
+        boolean wantBle = mode == 1 && deviceReady;
+        boolean wantGatt = mode == 2 && deviceReady;
 
         try {
             if (wantBle) {
                 if (isServiceRunning(app, GattConnectService.class)) stopGatt(app);
                 if (!isServiceRunning(app, BleScanService.class)) {
                     startBle(app);
-                    CtrlLog.i(TAG, "【WiFi 节电】闸门放行，启动 BLE 扫描方案");
+                    CtrlLog.i(TAG, allowed
+                            ? "【WiFi 节电】启动 BLE 扫描方案"
+                            : "【WiFi 节电】已连 WiFi：BLE 服务以暂停态常驻（不扫描），断开后自动恢复");
                 }
             } else if (wantGatt) {
                 if (isServiceRunning(app, BleScanService.class)) stopBle(app);
                 if (!isServiceRunning(app, GattConnectService.class)) {
                     startGatt(app);
-                    CtrlLog.i(TAG, "【WiFi 节电】闸门放行，启动 GATT 连接方案");
+                    CtrlLog.i(TAG, allowed
+                            ? "【WiFi 节电】启动 GATT 连接方案"
+                            : "【WiFi 节电】已连 WiFi：GATT 服务以暂停态常驻（不连接），断开后自动恢复");
                 }
             } else {
                 boolean changed = false;
                 if (isServiceRunning(app, BleScanService.class)) { stopBle(app); changed = true; }
                 if (isServiceRunning(app, GattConnectService.class)) { stopGatt(app); changed = true; }
                 if (changed) {
-                    CtrlLog.i(TAG, allowed
-                            ? "【WiFi 节电】自动控车未启用或未选设备，已停止全部蓝牙服务"
-                            : "【WiFi 节电】已连接 WiFi：BLE 扫描与 GATT 连接/重连全部暂停，断开 WiFi 后自动恢复");
+                    CtrlLog.i(TAG, "【WiFi 节电】自动控车未启用或未选设备，已停止全部蓝牙服务");
                 }
             }
         } catch (Exception e) {

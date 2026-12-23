@@ -135,10 +135,15 @@ public class BleScanService extends Service {
     private volatile long lockRetryAt = 0L;
     /** 蓝牙关→开等同于一次「重新发现」，同样需要宽限期，否则旧 lastSeen 会立刻误判离开 */
     private volatile boolean lastBtOn = true;
+    /**
+     * v1.9.80：WiFi 节电暂停态。连 WiFi 时不再销毁服务（停服后后台拿不到前台服务启动豁免，
+     * 断开 WiFi 时通知回不来、扫描不恢复，只能等用户打开主界面），改为前台服务常驻 + 暂停扫描：
+     * 不扫描、不判趋势、不补发上锁；看门狗每秒复核闸门，断开 WiFi 自动恢复扫描。
+     */
+    private volatile boolean wifiPaused = false;
     private SharedPreferences presencePrefs;
 
-    // v1.9.57：WiFi 判断已收归全局 BtWifiGuard，本服务不再自行监听网络。
-    // 连 WiFi 时闸门会停掉本服务；服务自己只做「当前方案/权限 + 节电闸门」自检自停。
+    // v1.9.80：WiFi 判断仍唯一收归全局 BtWifiGuard，本服务只执行其结论（暂停/恢复），不自行监听网络。
 
     /**
      * v1.9.24：部分唤醒锁——熄屏时阻止 CPU suspend 把 BLE 扫描压到极低占空比。
@@ -207,8 +212,8 @@ public class BleScanService extends Service {
             else diagWeak.incrementAndGet();
 
             // v1.9.20：单帧 RSSI 不再直接触发动作，必须经 0.3 秒采样→10 点均值→均值斜率去抖。
-            // v1.9.57：WiFi 暂停由全局闸门停服实现，停服后不再有回调；断崖式消失不产生弱信号趋势，故不会上锁。
-            if (valid && !stopped) {
+            // v1.9.80：WiFi 暂停由全局闸门暂停实现（停扫、回调被 wifiPaused 拦截）；断崖式消失不产生弱信号趋势，故不会上锁。
+            if (valid && !stopped && !wifiPaused) {
                 int trend = onRssiSample(now, rssi);
                 if (trend == TREND_STRONG && !present && tryClaimActionWindow(now)) {
                     lockRetryPending = false; // v1.9.68：设备又回来了，取消待重试的上锁
@@ -222,11 +227,12 @@ public class BleScanService extends Service {
                     persistDiag(); // 解锁指令发出是关键时刻，立即落盘
                     new Thread(() -> {
                         // v1.9.21：STOP 后不再发指令（在途线程可能恰在 refreshAndWait 网络等待中）
-                        if (stopped) return;
+                        // v1.9.80：WiFi 节电暂停同样不再发指令/改状态（与旧版停服口径一致；指令层另有闸门复核）
+                        if (stopped || wifiPaused) return;
                         CarActions.onBlePresent(getApplicationContext(),
                             (ok, msg) -> {
                                 // v1.9.58：车况网络等待期间可能已停服/切方案，回调不得再改状态
-                                if (stopped) return;
+                                if (stopped || wifiPaused) return;
                                 // ok=false = 动作失败或车况不可用待重试：复位 present，让后续扫描重试。
                                 // onBlePresent 的确定性跳过（已解锁/发动机启动）仍返回 ok=true，不误复位。
                                 if (!ok) { setPresent(false); clearTrend(); }
@@ -246,10 +252,10 @@ public class BleScanService extends Service {
                             + " dB/点，触发上锁；回调累计=" + diagCb.get());
                     persistDiag();
                     new Thread(() -> {
-                        if (stopped) return; // v1.9.21：STOP 后不再发锁车指令
+                        if (stopped || wifiPaused) return; // v1.9.21：STOP 后不再发锁车指令
                         CarActions.onBleAbsent(getApplicationContext(),
                             (ok, msg) -> {
-                                if (stopped) return;
+                                if (stopped || wifiPaused) return;
                                 // v1.9.68：上锁失败（弱网/车况未知/未确认熄火）时设备已远离、
                                 // 不再有扫描回调，原实现此后再无重试。这里登记待重试，由看门狗
                                 // 按 LOCK_RETRY_MS 再次走同一 onBleAbsent（仍受发动机闸与 10 秒窗口约束）。
@@ -450,13 +456,14 @@ public class BleScanService extends Service {
         // 设备被重新选择后服务可能被复用：MAC/名称变了才重置在场状态。
         // 进程被杀重建、蓝牙关→开、服务重启都不能重置 present，
         // 否则亮屏后第一次扫到目标会被误判成「重新靠近」而重复解锁。
-        // v1.9.57：全局 WiFi 节电闸门自检。唯一的 WiFi 判断在 BtWifiGuard，
-        // 这里只执行其结论：闸门关闭时本服务立即自停，绝不启动任何扫描。
+        // v1.9.80：连 WiFi 且节电生效时不再自停销毁（停服后后台 startForegroundService 被系统拦，
+        // 断开 WiFi 也拉不起来），改为暂停扫描、保留前台服务与通知，由看门狗在断开后自动恢复。
         if (!BtWifiGuard.bluetoothAllowed(this)) {
-            Log.i(TAG, "【WiFi 节电】闸门关闭，BLE 服务自停");
-            stopSelfByPolicy();
-            return START_NOT_STICKY;
+            enterWifiPause();
+            watchdogSet();
+            return START_STICKY;
         }
+        exitWifiPause(); // 若刚从暂停态恢复，清标志并重置趋势起点
         String key = filterKey();
         if (scanning && !key.equals(activeFilterKey)) {
             restartScan(true);
@@ -474,11 +481,44 @@ public class BleScanService extends Service {
     }
 
     /**
+     * v1.9.80：连 WiFi 进入节电暂停。与旧版「停服」语义等价的部分照搬：停扫、放唤醒锁、清趋势、
+     * 清离开上锁待重试、清在场标记（旧 ACTION_STOP 同样 setPresent(false)）；区别是前台服务与
+     * 通知不撤、看门狗不停，每秒复核闸门，断开 WiFi 自动恢复扫描。
+     */
+    private void enterWifiPause() {
+        if (wifiPaused) return;
+        wifiPaused = true;
+        stopScanInternal();
+        clearTrend();
+        lockRetryPending = false;
+        lockRetryAt = 0L;
+        releaseWakeLock();
+        setPresent(false);
+        scanNote = "WiFi 节电暂停中，断开 WiFi 自动恢复";
+        Log.i(TAG, "【WiFi 节电】已连 WiFi，BLE 暂停扫描（前台服务与通知保留）");
+        postNotify(true);
+    }
+
+    /** v1.9.80：断开 WiFi 退出暂停；状态等同旧版停服后重启，由看门狗/onStartCommand 恢复扫描 */
+    private void exitWifiPause() {
+        if (!wifiPaused) return;
+        wifiPaused = false;
+        clearTrend();
+        long now = SystemClock.elapsedRealtime();
+        lastResultAt = now;
+        lastBtOn = isBtOn();
+        scanNote = "已断开 WiFi，恢复 BLE 扫描";
+        Log.i(TAG, "【WiFi 节电】已断开 WiFi，恢复 BLE 扫描");
+        postNotify(true);
+    }
+
+    /**
      * v1.9.75：统一自停收尾——置停止标志、停扫、清趋势与上锁重试、清回调、落盘诊断、撤通知。
-     * STOP 命令与三条闸门/方案/登录自检路径全部走这里，避免漏清某项状态（原实现只有 STOP 完整）。
+     * STOP 命令与方案/登录自检路径全部走这里，避免漏清某项状态（原实现只有 STOP 完整）。
      */
     private void stopSelfByPolicy() {
         stopped = true;
+        wifiPaused = false;
         stopScanInternal();
         clearTrend();
         lockRetryPending = false;
@@ -523,11 +563,20 @@ public class BleScanService extends Service {
 
         // v1.9.58：全局 WiFi 节电闸门 + 登录状态复核（网络回调丢失时的兜底）。
         // v1.9.68：补上方案复核（autoMode 已切到 GATT/关闭时自停；原实现只查 WiFi/登录，
-        // 一旦 ACTION_STOP 丢失，BLE 服务会一直扫下去）。任一不满足即停服。
-        if (!BtWifiGuard.bluetoothAllowed(this) || !Prefs.isLoggedIn(this) || !Prefs.btEnabled(this)) {
+        // 一旦 ACTION_STOP 丢失，BLE 服务会一直扫下去）。
+        // v1.9.80：真正退出（登出/方案关闭）才停服；WiFi 节电改为暂停常驻——旧实现在这里停服，
+        // 停服后进程随时被回收、后台也拿不到前台服务启动豁免，断开 WiFi 时无人能拉起服务，
+        // 表现为通知消失且不再恢复，必须重开主界面才触发 apply()。
+        if (!Prefs.isLoggedIn(this) || !Prefs.btEnabled(this)) {
             stopSelfByPolicy();
             return;
         }
+        if (!BtWifiGuard.bluetoothAllowed(this)) {
+            if (!wifiPaused) enterWifiPause();
+            releaseWakeLock(); // 暂停期间不持锁，不扫描不耗电
+            return;            // 通知由 postNotify/退出暂停时刷新，本拍不再判趋势/不补发上锁
+        }
+        if (wifiPaused) exitWifiPause();
 
         if (!btOn) {
             if (scanning) {
@@ -812,6 +861,17 @@ public class BleScanService extends Service {
 
     private Notification buildNotification(long now) {
         Context c = getApplicationContext();
+        // v1.9.80：WiFi 节电暂停时通知保留，只换成暂停文案，不再整条消失
+        if (wifiPaused) {
+            String label = deviceLabel();
+            String pTitle = "BLE · " + label + " · WiFi 节电暂停";
+            String pContent = "已连 WiFi，扫描已暂停；断开 WiFi 自动恢复";
+            String pBig = "设备：" + label
+                    + "\n状态：WiFi 节电暂停中（不扫描、不判定、不补发指令）"
+                    + "\n扫描：" + scanNote
+                    + "\n说明：前台服务保持常驻以监听网络变化，断开 WiFi 后 1 秒内自动恢复扫描";
+            return buildSimpleNotification(pTitle, pContent, pBig);
+        }
         String mac = Prefs.btMac(c);
         String label = deviceLabel();
         String state = present ? "在附近" : "已离开";
@@ -856,7 +916,11 @@ public class BleScanService extends Service {
                 .append(" · 解锁 ").append(diagUnlock.get()).append(" · 上锁 ").append(diagLock.get())
                 .append(" · 失败 ").append(diagFail.get());
         big.append("\n最近事件：").append(diagLastEvent);
+        return buildSimpleNotification(title, content, big.toString());
+    }
 
+    /** 通知构建公共部分（普通态与 v1.9.80 WiFi 暂停态共用） */
+    private Notification buildSimpleNotification(String title, String content, String big) {
         Intent open = new Intent(this, MainActivity.class);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -870,7 +934,7 @@ public class BleScanService extends Service {
                 .setContentText(content)
                 .setStyle(new Notification.BigTextStyle()
                         .setBigContentTitle(title)
-                        .bigText(big.toString()))
+                        .bigText(big))
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -931,6 +995,7 @@ public class BleScanService extends Service {
     @Override
     public void onDestroy() {
         stopped = true; // v1.9.21：销毁后抑制在途动作与通知刷新
+        wifiPaused = false;
         stopScanInternal();
         releaseWakeLock(); // v1.9.24： definitively 释放保活锁
         clearTrend();
