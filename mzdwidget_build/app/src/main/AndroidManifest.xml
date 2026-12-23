@@ -58,6 +58,16 @@
             android:launchMode="singleTop"
             android:theme="@style/ConfirmTheme" />
 
+        <!-- v1.9.79：KernelSU 保活模块兜底专用空界面（1×1 透明、不挡触摸、不进最近任务），不弹主界面 -->
+        <activity
+            android:name=".KeepAliveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.example.mzdwidget.keepalive"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/KeepAliveTheme" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

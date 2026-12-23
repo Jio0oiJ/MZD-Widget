@@ -4,6 +4,16 @@
         <item name="android:colorAccent">#D32F2F</item>
     </style>
 
+    <!-- v1.9.79：保活模块兜底空界面：全透明、无动画、无预览，窗口尺寸由代码设为 1×1 -->
+    <style name="KeepAliveTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+
     <!-- 一键启动确认页：全屏半透明遮罩，透出桌面 -->
     <style name="ConfirmTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
