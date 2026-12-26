@@ -348,8 +348,9 @@ public class MainActivity extends Activity {
                     : "WiFi 节电已关闭：蓝牙自动控车不再受 WiFi 影响");
         });
 
-        // v1.9.59：自动上锁双按开关（BLE/GATT 共用，即时生效，无需重启服务）
-        // v1.9.64：第二下间隔改为可调 1000~4000ms，默认 2000ms
+        // v1.9.59：自动上锁连按开关（BLE/GATT 共用，即时生效，无需重启服务）
+        // v1.9.64：每下间隔可调 1000~4000ms，默认 2000ms
+        // v1.9.81：自动上锁由两下改为三下（共三下，每下间隔按滑块）
         cbBtLockTwice = findViewById(R.id.cb_bt_lock_twice);
         cbBtLockTwice.setChecked(Prefs.btLockTwice(this));
         sectionBtLockTwiceMs = findViewById(R.id.section_bt_lock_twice_ms);
@@ -369,25 +370,25 @@ public class MainActivity extends Activity {
                 int val = s.getProgress() + 1000;
                 Prefs.setBtLockTwiceMs(MainActivity.this, val);
                 tvBtLockTwiceMs.setText(val + " ms");
-                logMsg("自动上锁双按间隔已更新：" + val + " ms");
+                logMsg("自动上锁三下间隔已更新：" + val + " ms");
             }
         });
         cbBtLockTwice.setOnCheckedChangeListener((v, checked) -> {
             Prefs.setBtLockTwice(this, checked);
             sectionBtLockTwiceMs.setVisibility(checked ? View.VISIBLE : View.GONE);
             logMsg(checked
-                    ? "自动上锁双按已开启：第一下锁车后隔 " + Prefs.btLockTwiceMs(this) + " ms 补发一次"
-                    : "自动上锁双按已关闭：每次自动上锁只发一次锁车指令");
+                    ? "自动上锁三下已开启：第一下锁车后每隔 " + Prefs.btLockTwiceMs(this) + " ms 再补发，共三下"
+                    : "自动上锁三下已关闭：每次自动上锁只发一次锁车指令");
         });
 
-        // v1.9.65：手动测试双按锁车（真实下发两次锁车指令，按当前滑块间隔）
+        // v1.9.65：手动测试连按锁车（真实下发锁车指令，按当前滑块间隔；v1.9.81 起为三下）
         findViewById(R.id.btn_bt_lock_twice_test).setOnClickListener(v -> {
-            if (!Prefs.isLoggedIn(this)) { logMsg("【双按测试】请先获取凭证"); return; }
+            if (!Prefs.isLoggedIn(this)) { logMsg("【三下测试】请先获取凭证"); return; }
             int gap = Prefs.btLockTwiceMs(this);
-            if (CarActions.testDoubleLock(getApplicationContext())) {
-                logMsg("【双按测试】已发起：间隔 " + gap + " ms，结果见指令日志");
+            if (CarActions.testTripleLock(getApplicationContext())) {
+                logMsg("【三下测试】已发起：共三下，间隔 " + gap + " ms，结果见指令日志");
             } else {
-                logMsg("【双按测试】正在执行或凭证无效，本次未发起");
+                logMsg("【三下测试】正在执行或凭证无效，本次未发起");
             }
         });
 

@@ -156,73 +156,75 @@ public final class CarActions {
         send(c, Api.CMD_LOCK, -1, reason);
     }
 
-    /** v1.9.59：自动上锁专用——开启「双按锁车」时，第一下成功后按设置间隔补发一次锁车指令。
-     *  v1.9.64：间隔改为 Prefs.btLockTwiceMs（1000~4000ms，默认 2000ms）。
+    /** v1.9.59：自动上锁专用——开启「连按锁车」时，第一下成功后按设置间隔补发锁车指令。
+     *  v1.9.64：间隔 Prefs.btLockTwiceMs（1000~4000ms，默认 2000ms）。
+     *  v1.9.81：自动锁车由两下改为三下（第一下 + 补发两下，每下间隔仍按滑块设置）。
      *  仅 BLE 离开 / GATT 断开调用，手动按钮与一键启动预锁车不受影响。
-     *  第二下失败不推翻本次判定（第一下已成功落锁），只记日志，避免触发重复上锁循环。 */
+     *  后续补发失败不推翻本次判定（第一下已成功落锁），只记日志，避免触发重复上锁循环。 */
     private static void lockAuto(Context c, String reason, int expectedMode) throws Exception {
         sendInternal(c, Api.CMD_LOCK, -1, reason, expectedMode);
         if (!Prefs.btLockTwice(c)) return;
         long gapMs = Prefs.btLockTwiceMs(c);
-        try {
-            Thread.sleep(gapMs);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            CtrlLog.w(TAG, "【双按锁车】等待间隔被中断，跳过第二下：" + reason);
-            return;
-        }
-        // 等待期间退出登录、关闭自动控车或切换方案：第二下不再发，避免旧方案残留线程误动作
-        if (!autoGateOk(c, expectedMode)) {
-            CtrlLog.w(TAG, "【双按锁车】等待期间凭证/方案已变化，跳过第二下：" + reason);
-            return;
-        }
-        try {
-            sendInternal(c, Api.CMD_LOCK, -1, reason + "（双按第二下）", expectedMode);
-        } catch (Exception e) {
-            CtrlLog.w(TAG, "【双按锁车】第二下发送失败（第一下已成功，本次仍判成功）：" + shortErr(e));
+        for (int idx = 2; idx <= 3; idx++) {
+            try {
+                Thread.sleep(gapMs);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                CtrlLog.w(TAG, "【三下锁车】等待间隔被中断，跳过第" + idx + "下：" + reason);
+                return;
+            }
+            // 等待期间退出登录、关闭自动控车或切换方案：后续不再发，避免旧方案残留线程误动作
+            if (!autoGateOk(c, expectedMode)) {
+                CtrlLog.w(TAG, "【三下锁车】等待期间凭证/方案已变化，跳过第" + idx + "下：" + reason);
+                return;
+            }
+            try {
+                sendInternal(c, Api.CMD_LOCK, -1, reason + "（第" + idx + "下）", expectedMode);
+            } catch (Exception e) {
+                CtrlLog.w(TAG, "【三下锁车】第" + idx + "下发送失败（第一下已成功，本次仍判成功）：" + shortErr(e));
+            }
         }
     }
 
-    /** v1.9.65：手动测试双按锁车——按当前配置间隔真实下发两次锁车指令。
-     *  后台线程执行；带运行锁防止连点并发；不依赖 BLE/GATT 触发，也不受双按开关限制。 */
-    public static boolean testDoubleLock(Context c) {
+    /** v1.9.65：手动测试连按锁车——按当前配置间隔真实下发三次锁车指令（v1.9.81 起由两次改为三次）。
+     *  后台线程执行；带运行锁防止连点并发；不依赖 BLE/GATT 触发，也不受连按开关限制。 */
+    public static boolean testTripleLock(Context c) {
         if (!Prefs.isLoggedIn(c)) {
-            CtrlLog.w(TAG, "【双按测试】未登录，未发送任何指令");
+            CtrlLog.w(TAG, "【三下测试】未登录，未发送任何指令");
             return false;
         }
         if (!DOUBLE_LOCK_TEST_RUNNING.compareAndSet(false, true)) {
-            CtrlLog.w(TAG, "【双按测试】上一次测试仍在执行，本次忽略");
+            CtrlLog.w(TAG, "【三下测试】上一次测试仍在执行，本次忽略");
             return false;
         }
         final Context app = c.getApplicationContext();
         final int gapMs = Prefs.btLockTwiceMs(c);
-        CtrlLog.i(TAG, "【双按测试】开始：间隔 " + gapMs + "ms");
+        CtrlLog.i(TAG, "【三下测试】开始：间隔 " + gapMs + "ms，共三下");
         new Thread(() -> {
             try {
-                try {
-                    lock(app, "【双按测试】第一下锁车");
-                    CtrlLog.i(TAG, "【双按测试】第一下发送成功，等待 " + gapMs + "ms");
-                } catch (Exception e) {
-                    CtrlLog.w(TAG, "【双按测试】第一下发送失败：" + shortErr(e));
-                    return;
+                for (int idx = 1; idx <= 3; idx++) {
+                    if (idx > 1) {
+                        try {
+                            Thread.sleep(gapMs);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            CtrlLog.w(TAG, "【三下测试】等待被中断，未发第" + idx + "下");
+                            return;
+                        }
+                    }
+                    try {
+                        lock(app, "【三下测试】第" + idx + "下锁车");
+                        CtrlLog.i(TAG, "【三下测试】第" + idx + "下发送成功");
+                    } catch (Exception e) {
+                        CtrlLog.w(TAG, "【三下测试】第" + idx + "下发送失败：" + shortErr(e));
+                        if (idx == 1) return; // 第一下失败不补，与自动上锁口径一致
+                    }
                 }
-                try {
-                    Thread.sleep(gapMs);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    CtrlLog.w(TAG, "【双按测试】等待被中断，未发第二下");
-                    return;
-                }
-                try {
-                    lock(app, "【双按测试】第二下锁车");
-                    CtrlLog.i(TAG, "【双按测试】第二下发送成功，测试完成");
-                } catch (Exception e) {
-                    CtrlLog.w(TAG, "【双按测试】第二下发送失败：" + shortErr(e));
-                }
+                CtrlLog.i(TAG, "【三下测试】完成");
             } finally {
                 DOUBLE_LOCK_TEST_RUNNING.set(false);
             }
-        }, "mzd-double-lock-test").start();
+        }, "mzd-triple-lock-test").start();
         return true;
     }
 
