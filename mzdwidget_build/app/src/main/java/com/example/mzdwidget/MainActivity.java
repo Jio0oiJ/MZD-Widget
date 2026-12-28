@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
 
     private static final String TAG = "MZDMain";
     private static final int REQ_BT_PERMISSION = 4401;
+    private static final int REQ_WIFI_SSID_PERM = 4402; // v1.9.82：读当前 WiFi SSID 的定位权限
     private static final int REQ_PICK_UNLOCK_SOUND = 4410; // v1.9.50：选解锁音频文件
     private static final int REQ_PICK_LOCK_SOUND = 4411;   // v1.9.50：选上锁音频文件
     private static final long BLE_PICK_MS = 12000L; // 选设备时扫描时长
@@ -348,6 +349,12 @@ public class MainActivity extends Activity {
                     : "WiFi 节电已关闭：蓝牙自动控车不再受 WiFi 影响");
         });
 
+        // v1.9.82：WiFi 节电 SSID 白名单——白名单内的 WiFi 忽略节电
+        findViewById(R.id.btn_wifi_whitelist_add).setOnClickListener(v -> onAddCurrentWifiClicked());
+        findViewById(R.id.btn_wifi_whitelist_manual).setOnClickListener(v -> showManualWifiSsidDialog());
+        findViewById(R.id.btn_wifi_whitelist_clear).setOnClickListener(v -> confirmClearWifiWhitelist());
+        refreshWhitelistUi();
+
         // v1.9.59：自动上锁连按开关（BLE/GATT 共用，即时生效，无需重启服务）
         // v1.9.64：每下间隔可调 1000~4000ms，默认 2000ms
         // v1.9.81：自动上锁由两下改为三下（共三下，每下间隔按滑块）
@@ -413,16 +420,148 @@ public class MainActivity extends Activity {
         BtWifiGuard.apply(this);
     }
 
-    /** 设置页实时展示节电闸门状态：连 WiFi 时明确告知蓝牙已暂停 */
+    /** 设置页实时展示节电闸门状态：连 WiFi 时明确告知蓝牙已暂停，白名单内则提示忽略节电 */
     private void refreshBtWifiState() {
         TextView tv = findViewById(R.id.tv_bt_wifi_state);
         if (tv == null) return;
         if (!Prefs.btWifiSaveEnabled(this)) {
             tv.setText("节电已关闭 · 蓝牙自动控车不受 WiFi 影响");
         } else if (BtWifiGuard.isWifiConnected(this)) {
-            tv.setText("当前已连 WiFi · BLE 扫描与 GATT 连接/重连已暂停（省电）");
+            String ssid = BtWifiGuard.currentWifiSsid(this);
+            String name = ssid == null ? "未知名称" : "「" + ssid + "」";
+            if (ssid != null && Prefs.isWifiWhitelisted(this, ssid)) {
+                tv.setText("当前已连 WiFi " + name + " · 在白名单内，忽略节电，蓝牙自动控车正常启用");
+            } else {
+                tv.setText("当前已连 WiFi " + name + " · 不在白名单，BLE 扫描与 GATT 连接/重连已暂停（省电）");
+            }
         } else {
             tv.setText("当前未连 WiFi · 蓝牙自动控车正常启用");
+        }
+    }
+
+    /** v1.9.82：WiFi 白名单「添加当前 WiFi」——缺定位权限先申请（Android 8.1+ 读 SSID 必须有定位权限且系统定位开启） */
+    private void onAddCurrentWifiClicked() {
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, REQ_WIFI_SSID_PERM);
+            return;
+        }
+        addCurrentWifiToWhitelist();
+    }
+
+    /** v1.9.82：读取当前 WiFi SSID 并加入白名单；读不到（无权限/定位关闭/系统脱敏）时提示改手动输入 */
+    private void addCurrentWifiToWhitelist() {
+        if (!BtWifiGuard.isWifiConnected(this)) {
+            logMsg("当前未连接 WiFi，无法读取 SSID；请先连上目标 WiFi，或点「手动输入 SSID」添加");
+            return;
+        }
+        String ssid = BtWifiGuard.currentWifiSsid(this);
+        if (ssid == null) {
+            logMsg("读取不到当前 WiFi 名称（需授予定位权限并打开系统定位）；可点「手动输入 SSID」添加");
+            return;
+        }
+        addWifiSsidToWhitelist(ssid);
+    }
+
+    /** 写入白名单并刷新界面/状态/服务；返回 true=新增，false=已存在 */
+    private boolean addWifiSsidToWhitelist(String raw) {
+        String ssid = raw == null ? "" : raw.trim();
+        if (ssid.length() >= 2 && ssid.startsWith("\"") && ssid.endsWith("\"")) {
+            ssid = ssid.substring(1, ssid.length() - 1).trim();
+        }
+        if (ssid.isEmpty()) {
+            logMsg("SSID 为空，未添加");
+            return false;
+        }
+        boolean added = Prefs.addWifiWhitelist(this, ssid);
+        refreshWhitelistUi();
+        refreshBtWifiState();
+        BtWifiGuard.apply(this);
+        logMsg(added
+                ? "WiFi 白名单已添加「" + ssid + "」：连该 WiFi 时忽略节电，蓝牙自动控车正常启用"
+                : "WiFi 白名单已存在「" + ssid + "」，无需重复添加");
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            logMsg("提示：未授予定位权限，系统会隐藏当前 WiFi 名称，白名单需授予定位权限才能匹配生效");
+        }
+        return added;
+    }
+
+    /** v1.9.82：手动输入 SSID 添加（读不到当前 SSID、或要提前添加家里/常去 WiFi 时用） */
+    private void showManualWifiSsidDialog() {
+        final EditText et = new EditText(this);
+        et.setHint("WiFi 名称（区分大小写）");
+        et.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("手动添加 WiFi 白名单")
+                .setView(et)
+                .setPositiveButton("添加", (d, w) -> addWifiSsidToWhitelist(et.getText().toString()))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.9.82：清空白名单（需确认） */
+    private void confirmClearWifiWhitelist() {
+        if (Prefs.wifiWhitelist(this).isEmpty()) {
+            logMsg("WiFi 白名单本来就是空的");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("清空 WiFi 白名单")
+                .setMessage("清空后所有 WiFi 都会触发节电暂停，确定清空？")
+                .setPositiveButton("清空", (d, w) -> {
+                    Prefs.clearWifiWhitelist(this);
+                    refreshWhitelistUi();
+                    refreshBtWifiState();
+                    BtWifiGuard.apply(this);
+                    logMsg("WiFi 白名单已清空");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.9.82：刷新 WiFi 白名单列表与清空按钮显隐 */
+    private void refreshWhitelistUi() {
+        TextView tv = findViewById(R.id.tv_wifi_whitelist);
+        LinearLayout ll = findViewById(R.id.ll_wifi_whitelist);
+        View clear = findViewById(R.id.btn_wifi_whitelist_clear);
+        if (tv == null || ll == null) return;
+        java.util.List<String> list = new ArrayList<>(Prefs.wifiWhitelist(this));
+        Collections.sort(list);
+        ll.removeAllViews();
+        if (list.isEmpty()) {
+            tv.setText("白名单：空（连任何 WiFi 都触发节电暂停）");
+            if (clear != null) clear.setVisibility(View.GONE);
+            return;
+        }
+        tv.setText("白名单（" + list.size() + " 个，连这些 WiFi 时忽略节电）：");
+        if (clear != null) clear.setVisibility(View.VISIBLE);
+        for (final String ssid : list) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(ssid);
+            name.setTextSize(13);
+            name.setTextColor(0xFF444444);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button rm = new Button(this);
+            rm.setText("移除");
+            rm.setTextSize(12);
+            rm.setAllCaps(false);
+            rm.setMinHeight(0);
+            rm.setMinimumHeight(0);
+            rm.setPadding(24, 0, 24, 0);
+            rm.setOnClickListener(v -> {
+                Prefs.removeWifiWhitelist(MainActivity.this, ssid);
+                refreshWhitelistUi();
+                refreshBtWifiState();
+                BtWifiGuard.apply(MainActivity.this);
+                logMsg("WiFi 白名单已移除「" + ssid + "」");
+            });
+            row.addView(name);
+            row.addView(rm);
+            ll.addView(row);
         }
     }
 
@@ -877,6 +1016,7 @@ public class MainActivity extends Activity {
         cbA11yRoot.setChecked(Prefs.a11yRootKeep(this));
         A11yWatchdogReceiver.schedule(this); // v1.9.60：回前台补排守护闹钟，防 ROM 清掉
         refreshBtWifiState();
+        refreshWhitelistUi();
         BtWifiGuard.apply(this); // 回前台复核一次，防后台网络回调漏送
         try {
             // v1.9.68：targetSdk 34 在 Android 14+ 注册非系统广播必须带导出标记，
@@ -1103,6 +1243,13 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(req, permissions, grantResults);
+        // v1.9.82：读当前 WiFi SSID 的定位权限结果——授予后直接继续添加
+        if (req == REQ_WIFI_SSID_PERM) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (ok) addCurrentWifiToWhitelist();
+            else logMsg("未授予定位权限，无法读取当前 WiFi 名称；可点「手动输入 SSID」添加白名单");
+            return;
+        }
         if (req != REQ_BT_PERMISSION) return;
         // 逐个核对本次请求的全部权限：只看 grantResults[0] 会把
         // 「给了 SCAN 但拒了 CONNECT」误判成全部成功，而 hasBtPermission() 要求两者都给。

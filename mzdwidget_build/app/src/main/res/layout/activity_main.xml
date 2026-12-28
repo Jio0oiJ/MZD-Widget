@@ -450,6 +450,35 @@
                     android:text="连着 WiFi 视为人在室内：暂停 BLE 扫描与 GATT 连接/重连等全部蓝牙调用；断开 WiFi 后自动恢复所选方案。关闭本项则蓝牙不再受 WiFi 影响。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="4dp" />
 
+                <!-- ===== v1.9.82：WiFi 节电 SSID 白名单 ===== -->
+                <Button android:id="@+id/btn_wifi_whitelist_add"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="添加当前 WiFi 到白名单（该 WiFi 下忽略节电）" android:textSize="14sp"
+                    android:backgroundTint="#2E7D6B" android:textColor="#FFFFFF"
+                    android:layout_marginTop="8dp" />
+                <Button android:id="@+id/btn_wifi_whitelist_manual"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="手动输入 SSID 添加到白名单" android:textSize="13sp"
+                    android:backgroundTint="#607080" android:textColor="#FFFFFF"
+                    android:layout_marginTop="6dp" />
+                <TextView android:id="@+id/tv_wifi_whitelist"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="白名单：空（连任何 WiFi 都触发节电暂停）"
+                    android:textColor="#555555" android:textSize="12.5sp"
+                    android:textStyle="bold" android:layout_marginTop="8dp" />
+                <LinearLayout android:id="@+id/ll_wifi_whitelist"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:layout_marginTop="2dp" />
+                <Button android:id="@+id/btn_wifi_whitelist_clear"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="清空 WiFi 白名单" android:textSize="13sp"
+                    android:backgroundTint="#8A1A2B" android:textColor="#FFFFFF"
+                    android:layout_marginTop="6dp" android:visibility="gone" />
+                <TextView
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="白名单内的 WiFi 连上后忽略节电，正常扫描/连接控车；其他 WiFi 仍按节电暂停。读取当前 WiFi 名称需要定位权限且系统定位开启，读不到时可手动输入 SSID（区分大小写）；隐藏网络用「添加当前 WiFi」即可。"
+                    android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="4dp" />
+
                 <!-- ===== v1.9.59：自动上锁双按，BLE/GATT 两套方案共用 ===== -->
                 <CheckBox android:id="@+id/cb_bt_lock_twice"
                     android:layout_width="match_parent" android:layout_height="wrap_content"

@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- v1.9.82：读取当前 WiFi SSID（节电白名单）；精确定位已在上方声明，运行时在添加白名单时申请 -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- BLE 扫描自动控车：无需配对/连接，只需扫描到周边广播的设备 -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />

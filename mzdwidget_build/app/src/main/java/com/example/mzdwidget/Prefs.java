@@ -19,6 +19,8 @@ public final class Prefs {
     private static final String K_AUTO_MODE = "auto_mode";
     // v1.9.57：WiFi 下禁用蓝牙节电（默认开）。连 WiFi 视为在室内，全局暂停 BLE 扫描/GATT 连接重连。
     private static final String K_BT_WIFI_SAVE = "bt_wifi_save";
+    // v1.9.82：WiFi 节电 SSID 白名单（连这些 WiFi 时忽略节电，正常扫描/连接）；存 btPrefs，登出不清
+    private static final String K_WIFI_WHITELIST = "bt_wifi_whitelist";
     // v1.9.59：自动上锁时模拟连按锁车键（默认关；v1.9.81 起自动锁三下，键名沿用）
     private static final String K_BT_LOCK_TWICE = "bt_lock_twice";
     // v1.9.64：每下锁车间隔（默认 2000ms，可调 1000~4000ms），三下的两次补发间隔同样用它
@@ -180,6 +182,39 @@ public final class Prefs {
     }
     public static void setBtWifiSaveEnabled(Context c, boolean enabled) {
         btPrefs(c).edit().putBoolean(K_BT_WIFI_SAVE, enabled).apply();
+    }
+
+    /* ===== v1.9.82：WiFi 节电 SSID 白名单（精确匹配，区分大小写） ===== */
+    /** 返回白名单副本（新集合，调用方随便改不会污染存储） */
+    public static java.util.Set<String> wifiWhitelist(Context c) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        java.util.Set<String> raw = btPrefs(c).getStringSet(K_WIFI_WHITELIST, null);
+        if (raw != null) {
+            for (String s : raw) {
+                if (s != null && !s.trim().isEmpty()) out.add(s);
+            }
+        }
+        return out;
+    }
+    public static boolean isWifiWhitelisted(Context c, String ssid) {
+        return ssid != null && !ssid.isEmpty() && wifiWhitelist(c).contains(ssid);
+    }
+    /** 新增一个 SSID；返回 true=新增，false=已存在或为空 */
+    public static boolean addWifiWhitelist(Context c, String ssid) {
+        if (ssid == null) return false;
+        String s = ssid.trim();
+        if (s.isEmpty()) return false;
+        java.util.Set<String> set = wifiWhitelist(c);
+        if (!set.add(s)) return false;
+        btPrefs(c).edit().putStringSet(K_WIFI_WHITELIST, set).apply();
+        return true;
+    }
+    public static void removeWifiWhitelist(Context c, String ssid) {
+        java.util.Set<String> set = wifiWhitelist(c);
+        if (set.remove(ssid)) btPrefs(c).edit().putStringSet(K_WIFI_WHITELIST, set).apply();
+    }
+    public static void clearWifiWhitelist(Context c) {
+        btPrefs(c).edit().remove(K_WIFI_WHITELIST).apply();
     }
 
     /* ===== v1.9.59：自动上锁连按（BLE/GATT 两套方案共用，默认关；v1.9.81 起共三下） ===== */

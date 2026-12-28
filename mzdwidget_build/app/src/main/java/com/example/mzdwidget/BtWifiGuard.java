@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.util.Log;
 
@@ -50,9 +52,71 @@ public final class BtWifiGuard {
         }
     }
 
-    /** 节电闸门是否放行：开关关闭，或当前没有连 WiFi，才允许调用蓝牙 */
+    /**
+     * v1.9.82：读取当前所连 WiFi 的 SSID（去掉系统引号）；读不到返回 null。
+     * 注意：Android 8.1+ 读 SSID 需要定位权限且系统定位开启，否则系统返回 &lt;unknown ssid&gt;，
+     * 这里统一归为 null（未知 SSID 一律不命中白名单，按节电处理，安全默认）。
+     */
+    public static String currentWifiSsid(Context c) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            WifiInfo info = null;
+            if (Build.VERSION.SDK_INT >= 29) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities nc = cm.getNetworkCapabilities(active);
+                    if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            && nc.getTransportInfo() instanceof WifiInfo) {
+                        info = (WifiInfo) nc.getTransportInfo();
+                    }
+                }
+                // 默认网络是蜂窝但 WiFi 仍连着（WiFi 无外网）时，从全部网络里找 WiFi
+                if (info == null) {
+                    Network[] all = cm.getAllNetworks();
+                    if (all != null) {
+                        for (Network n : all) {
+                            NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                            if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                                    && nc.getTransportInfo() instanceof WifiInfo) {
+                                info = (WifiInfo) nc.getTransportInfo();
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else {
+                WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) info = wm.getConnectionInfo();
+            }
+            if (info == null) return null;
+            return normalizeSsid(info.getSSID());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String normalizeSsid(String ssid) {
+        if (ssid == null) return null;
+        String s = ssid.trim();
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        if (s.isEmpty() || "<unknown ssid>".equalsIgnoreCase(s) || "unknown".equalsIgnoreCase(s)) return null;
+        return s;
+    }
+
+    /** 当前所连 WiFi 是否在白名单内（读不到 SSID 时恒为 false，按节电处理） */
+    public static boolean isWifiWhitelisted(Context c) {
+        String ssid = currentWifiSsid(c);
+        return ssid != null && Prefs.isWifiWhitelisted(c, ssid);
+    }
+
+    /** 节电闸门是否放行：开关关闭，或当前没有连 WiFi，或所连 WiFi 在白名单内，才允许调用蓝牙 */
     public static boolean bluetoothAllowed(Context c) {
-        return !Prefs.btWifiSaveEnabled(c) || !isWifiConnected(c);
+        if (!Prefs.btWifiSaveEnabled(c)) return true;
+        if (!isWifiConnected(c)) return true;
+        return isWifiWhitelisted(c); // v1.9.82：白名单内的 WiFi 忽略节电
     }
 
     /**
