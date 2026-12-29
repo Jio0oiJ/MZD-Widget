@@ -573,6 +573,16 @@
                         <SeekBar android:id="@+id/sb_ble_wake_screen_sec"
                             android:layout_width="match_parent" android:layout_height="wrap_content"
                             android:max="29" android:layout_marginTop="2dp" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="触发间隔（距上次信号满多少秒视为无信号，1 ~ 30 秒，默认 3）" android:textColor="#555555"
+                            android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="8dp" />
+                        <TextView android:id="@+id/tv_ble_wake_screen_gap"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="3 秒" android:textColor="#8A1A2B" android:textSize="15sp"
+                            android:textStyle="bold" android:layout_marginTop="2dp" />
+                        <SeekBar android:id="@+id/sb_ble_wake_screen_gap"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:max="29" android:layout_marginTop="2dp" />
                         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                             android:text="拖动即时生效；仅在开关开启时显示。" android:textColor="#999999"
                             android:textSize="12sp" android:layout_marginTop="4dp" />

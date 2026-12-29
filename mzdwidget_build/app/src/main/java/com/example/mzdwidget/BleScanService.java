@@ -150,8 +150,7 @@ public class BleScanService extends Service {
      * 期间系统恢复全速扫描持续采样。保持期满后屏幕可熄灭，下次再出现「无信号→首信号」会再次唤醒。
      */
     private volatile long lastTargetHitAt = 0L;   // 最近一次目标设备有效回调（elapsedRealtime）
-    /** 距上次目标回调超过该时长视为「无信号」，下一次回调即触发亮屏 */
-    private static final long SIGNAL_GAP_MS = 3000L;
+    /** 距上次目标回调达到该时长视为「无信号」，下一次回调即触发亮屏（v1.9.86 起可调，默认 3 秒） */
     private PowerManager.WakeLock screenWakeLock;
     private volatile long screenWakeUntil = 0L;
 
@@ -229,7 +228,8 @@ public class BleScanService extends Service {
                 // v1.9.85：熄屏下从「无信号」到扫到第一个目标信号 → 亮屏并保持 N 秒，恢复全速扫描
                 long prevHit = lastTargetHitAt;
                 lastTargetHitAt = now;
-                if (!isInteractiveNow() && (prevHit == 0L || now - prevHit >= SIGNAL_GAP_MS)) {
+                if (!isInteractiveNow()
+                        && (prevHit == 0L || now - prevHit >= Prefs.bleWakeScreenGapSec(getApplicationContext()) * 1000L)) {
                     wakeScreenForScan(now, prevHit == 0L ? -1L : now - prevHit);
                 }
                 int trend = onRssiSample(now, rssi);

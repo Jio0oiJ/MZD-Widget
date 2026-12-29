@@ -28,6 +28,8 @@ public final class Prefs {
     // v1.9.85：BLE 熄屏首信号亮屏保活（默认开）；无信号→扫到首信号时亮屏并保持 N 秒（1~30，默认 10）
     private static final String K_BLE_WAKE_SCREEN = "ble_wake_screen";
     private static final String K_BLE_WAKE_SCREEN_SEC = "ble_wake_screen_sec";
+    // v1.9.86：两次目标回调间隔达到该值视为「无信号→首信号」触发亮屏（1~30 秒，默认 3）
+    private static final String K_BLE_WAKE_SCREEN_GAP_SEC = "ble_wake_screen_gap_sec";
     // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
     private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
     private static final String K_A11Y_EVER_ON = "a11y_ever_on";
@@ -251,6 +253,14 @@ public final class Prefs {
     }
     public static void setBleWakeScreenSec(Context c, int sec) {
         btPrefs(c).edit().putInt(K_BLE_WAKE_SCREEN_SEC, clamp(sec, 1, 30, 10)).apply();
+    }
+    /** v1.9.86：触发亮屏的信号间隔，默认 3 秒，可调 1~30 秒 */
+    public static int bleWakeScreenGapSec(Context c) {
+        int v = btPrefs(c).getInt(K_BLE_WAKE_SCREEN_GAP_SEC, 3);
+        return (v < 1 || v > 30) ? 3 : v;
+    }
+    public static void setBleWakeScreenGapSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_BLE_WAKE_SCREEN_GAP_SEC, clamp(sec, 1, 30, 3)).apply();
     }
 
     /* ===== v1.9.60：Root 找回无障碍权限（清凭证不重置） ===== */

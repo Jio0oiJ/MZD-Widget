@@ -422,6 +422,25 @@ public class MainActivity extends Activity {
                 logMsg("BLE 熄屏亮屏保持时间已更新：" + val + " 秒");
             }
         });
+        // v1.9.86：触发亮屏的信号间隔（1~30 秒，默认 3 秒）
+        TextView tvWakeGap = findViewById(R.id.tv_ble_wake_screen_gap);
+        SeekBar sbWakeGap = findViewById(R.id.sb_ble_wake_screen_gap);
+        sbWakeGap.setMax(29);
+        int wakeGap = Prefs.bleWakeScreenGapSec(this);
+        sbWakeGap.setProgress(wakeGap - 1);
+        tvWakeGap.setText(wakeGap + " 秒");
+        sbWakeGap.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser) tvWakeGap.setText((progress + 1) + " 秒");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int val = s.getProgress() + 1;
+                Prefs.setBleWakeScreenGapSec(MainActivity.this, val);
+                tvWakeGap.setText(val + " 秒");
+                logMsg("BLE 熄屏亮屏触发间隔已更新：" + val + " 秒");
+            }
+        });
         cbWake.setOnCheckedChangeListener((v, checked) -> {
             Prefs.setBleWakeScreenEnabled(MainActivity.this, checked);
             secWake.setVisibility(checked ? View.VISIBLE : View.GONE);
