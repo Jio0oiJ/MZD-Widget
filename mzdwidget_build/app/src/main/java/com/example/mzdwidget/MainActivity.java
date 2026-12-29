@@ -428,28 +428,77 @@ public class MainActivity extends Activity {
             tv.setText("节电已关闭 · 蓝牙自动控车不受 WiFi 影响");
         } else if (BtWifiGuard.isWifiConnected(this)) {
             String ssid = BtWifiGuard.currentWifiSsid(this);
-            String name = ssid == null ? "未知名称" : "「" + ssid + "」";
-            if (ssid != null && Prefs.isWifiWhitelisted(this, ssid)) {
-                tv.setText("当前已连 WiFi " + name + " · 在白名单内，忽略节电，蓝牙自动控车正常启用");
+            if (ssid == null) {
+                // v1.9.83：明确告知为什么读不到，而不是笼统显示「未知名称」
+                tv.setText("当前已连 WiFi · 读不到名称（" + BtWifiGuard.ssidUnavailableReason(this)
+                        + "），按节电暂停处理。请授予本 App「精确位置」权限并打开系统定位，回到本页自动重读；"
+                        + "未修复前手动输入的白名单也匹配不上");
+            } else if (Prefs.isWifiWhitelisted(this, ssid)) {
+                tv.setText("当前已连 WiFi「" + ssid + "」· 在白名单内，忽略节电，蓝牙自动控车正常启用");
             } else {
-                tv.setText("当前已连 WiFi " + name + " · 不在白名单，BLE 扫描与 GATT 连接/重连已暂停（省电）");
+                tv.setText("当前已连 WiFi「" + ssid + "」· 不在白名单，BLE 扫描与 GATT 连接/重连已暂停（省电）");
             }
         } else {
             tv.setText("当前未连 WiFi · 蓝牙自动控车正常启用");
         }
     }
 
-    /** v1.9.82：WiFi 白名单「添加当前 WiFi」——缺定位权限先申请（Android 8.1+ 读 SSID 必须有定位权限且系统定位开启） */
+    /**
+     * v1.9.82：WiFi 白名单「添加当前 WiFi」——缺定位权限先申请（Android 8.1+ 读 SSID 必须有定位权限且系统定位开启）。
+     * v1.9.83：修复 Android 12+ 只申请 FINE_LOCATION 会被系统直接忽略、永远拿不到授权的问题：
+     * 必须 FINE + COARSE 一起申请；同时先查系统定位开关，关着就引导去打开。
+     */
     private void onAddCurrentWifiClicked() {
-        if (Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, REQ_WIFI_SSID_PERM);
+        if (!BtWifiGuard.hasLocationPermission(this)) {
+            requestPermissions(new String[]{
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+            }, REQ_WIFI_SSID_PERM);
+            return;
+        }
+        if (!BtWifiGuard.isLocationServiceEnabled(this)) {
+            promptOpenLocationSettings();
             return;
         }
         addCurrentWifiToWhitelist();
     }
 
-    /** v1.9.82：读取当前 WiFi SSID 并加入白名单；读不到（无权限/定位关闭/系统脱敏）时提示改手动输入 */
+    /** v1.9.83：系统定位未开启——读 SSID 必须开定位，引导去系统设置打开 */
+    private void promptOpenLocationSettings() {
+        logMsg("系统定位未开启，无法读取当前 WiFi 名称；请在系统设置中打开定位");
+        new AlertDialog.Builder(this)
+                .setTitle("需要开启系统定位")
+                .setMessage("Android 读取当前 WiFi 名称要求系统定位处于开启状态。请打开系统定位后，再点「添加当前 WiFi」（本 App 不使用定位做其他事）。")
+                .setPositiveButton("去打开定位", (d, w) -> {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    } catch (Exception e) {
+                        logMsg("无法打开定位设置：" + e.getMessage());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.9.83：定位权限被拒——引导去应用详情页手动授予精确位置 */
+    private void promptOpenAppSettingsForLocation() {
+        new AlertDialog.Builder(this)
+                .setTitle("需要「精确位置」权限")
+                .setMessage("Android 读取当前 WiFi 名称必须授予本 App「精确位置」权限（只给「大致位置」系统仍会隐藏名称）。请在应用详情 → 权限 → 位置信息中选择「精确」。")
+                .setPositiveButton("去应用设置", (d, w) -> {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception e) {
+                        logMsg("无法打开应用设置：" + e.getMessage());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1.9.82：读取当前 WiFi SSID 并加入白名单；读不到（无权限/定位关闭/系统脱敏）时提示具体原因 */
     private void addCurrentWifiToWhitelist() {
         if (!BtWifiGuard.isWifiConnected(this)) {
             logMsg("当前未连接 WiFi，无法读取 SSID；请先连上目标 WiFi，或点「手动输入 SSID」添加");
@@ -457,7 +506,17 @@ public class MainActivity extends Activity {
         }
         String ssid = BtWifiGuard.currentWifiSsid(this);
         if (ssid == null) {
-            logMsg("读取不到当前 WiFi 名称（需授予定位权限并打开系统定位）；可点「手动输入 SSID」添加");
+            String why = BtWifiGuard.ssidUnavailableReason(this);
+            logMsg("读取不到当前 WiFi 名称：" + why + "；修复前手动输入的白名单也匹配不上");
+            refreshBtWifiState();
+            if (!BtWifiGuard.hasLocationPermission(this)) {
+                requestPermissions(new String[]{
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION
+                }, REQ_WIFI_SSID_PERM);
+            } else if (!BtWifiGuard.isLocationServiceEnabled(this)) {
+                promptOpenLocationSettings();
+            }
             return;
         }
         addWifiSsidToWhitelist(ssid);
@@ -1244,10 +1303,20 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(req, permissions, grantResults);
         // v1.9.82：读当前 WiFi SSID 的定位权限结果——授予后直接继续添加
+        // v1.9.83：按实际权限状态核验（FINE+COARSE 一起请求，必须拿到精确位置），
+        // 并继续检查系统定位开关；只给大致位置按未授予处理
         if (req == REQ_WIFI_SSID_PERM) {
-            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (ok) addCurrentWifiToWhitelist();
-            else logMsg("未授予定位权限，无法读取当前 WiFi 名称；可点「手动输入 SSID」添加白名单");
+            refreshBtWifiState();
+            if (BtWifiGuard.hasLocationPermission(this)) {
+                if (!BtWifiGuard.isLocationServiceEnabled(this)) {
+                    promptOpenLocationSettings();
+                } else {
+                    addCurrentWifiToWhitelist();
+                }
+            } else {
+                logMsg("未授予「精确位置」权限（只给大致位置无法读取 SSID），无法读取当前 WiFi 名称；可去应用设置授予，或手动输入 SSID 提前加入白名单");
+                promptOpenAppSettingsForLocation();
+            }
             return;
         }
         if (req != REQ_BT_PERMISSION) return;

@@ -6,9 +6,12 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.location.LocationManager;
+import android.content.pm.PackageManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
 
 /**
@@ -89,11 +92,53 @@ public final class BtWifiGuard {
                 WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) info = wm.getConnectionInfo();
             }
-            if (info == null) return null;
-            return normalizeSsid(info.getSSID());
+            String ssid = info == null ? null : normalizeSsid(info.getSSID());
+            // v1.9.83：部分 ROM 上 getTransportInfo 不给 WifiInfo 或返回脱敏值，
+            // 再用 WifiManager.getConnectionInfo() 兜底读一次（同样受定位权限/定位开关约束）。
+            if (ssid == null) {
+                WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    WifiInfo wi = wm.getConnectionInfo();
+                    if (wi != null) ssid = normalizeSsid(wi.getSSID());
+                }
+            }
+            return ssid;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** v1.9.83：是否已获「精确位置」权限（Android 8.1+ 系统读 SSID 必须，只有大致位置仍返回 unknown） */
+    public static boolean hasLocationPermission(Context c) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        try {
+            return PackageManager.PERMISSION_GRANTED
+                    == c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** v1.9.83：系统定位开关是否开启（读 SSID 必须先开系统定位，与 App 内权限是两回事） */
+    public static boolean isLocationServiceEnabled(Context c) {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                LocationManager lm = (LocationManager) c.getSystemService(Context.LOCATION_SERVICE);
+                return lm != null && lm.isLocationEnabled();
+            }
+            int mode = Settings.Secure.getInt(c.getContentResolver(),
+                    Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF);
+            return mode != Settings.Secure.LOCATION_MODE_OFF;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** v1.9.83：读不到 SSID 的具体原因（用于界面提示，不把原因一律写成「未知」） */
+    public static String ssidUnavailableReason(Context c) {
+        if (!hasLocationPermission(c)) return "未授予精确定位权限";
+        if (!isLocationServiceEnabled(c)) return "系统定位未开启";
+        return "系统隐藏了 WiFi 名称（可能只授予了大致位置）";
     }
 
     private static String normalizeSsid(String ssid) {

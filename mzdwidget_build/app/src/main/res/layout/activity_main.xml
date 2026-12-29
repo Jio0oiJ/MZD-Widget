@@ -476,7 +476,7 @@
                     android:layout_marginTop="6dp" android:visibility="gone" />
                 <TextView
                     android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="白名单内的 WiFi 连上后忽略节电，正常扫描/连接控车；其他 WiFi 仍按节电暂停。读取当前 WiFi 名称需要定位权限且系统定位开启，读不到时可手动输入 SSID（区分大小写）；隐藏网络用「添加当前 WiFi」即可。"
+                    android:text="白名单内的 WiFi 连上后忽略节电，正常扫描/连接控车；其他 WiFi 仍按节电暂停。读取当前 WiFi 名称必须授予本 App「精确位置」权限并打开系统定位（只给大致位置或关闭系统定位，系统会隐藏 SSID，此时手动输入的 SSID 也匹配不上）；手动输入适合提前添加或隐藏网络（区分大小写）。"
                     android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="4dp" />
 
                 <!-- ===== v1.9.59：自动上锁双按，BLE/GATT 两套方案共用 ===== -->
