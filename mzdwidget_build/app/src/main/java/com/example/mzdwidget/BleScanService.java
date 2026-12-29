@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     且重启间隔远大于「30 秒 5 次」配额窗口。
  *
  * 业务逻辑（趋势判定 v1.9.20 起）：
- *   - 去抖趋势判定取代单帧阈值：有信号时每 0.3 秒采一个 RSSI，10 点滑动均值去抖，
+ *   - 去抖趋势判定取代单帧阈值：有信号时每 0.3 秒采一个 RSSI，3 点滑动均值去抖，
  *     再对最近 5 个均值做线性斜率拟合，看信号整体在变强还是变弱（不看单帧）。
  *     接近 = 去抖均值达标且趋势不下降 → 解锁；离开 = 去抖均值低于阈值且趋势明确走低 → 上锁。
  *     断崖式消失（停服、熄屏、蓝牙关闭、设备掉线）没有采样过程，判异常、不锁车。
@@ -57,7 +57,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     不再下发解锁指令（逻辑在 CarActions/Prefs 中，本服务不改动）。
  *
  * v1.9.24：扫描期间持 PARTIAL_WAKE_LOCK（watchdog 每秒续期、带 1.5s 超时兜底），
- *   对抗熄屏后 Doze 把 BLE 扫描占空比压到极低——否则 0.3s 采样攒不满 10 点，
+ *   对抗熄屏后 Doze 把 BLE 扫描占空比压到极低——否则 0.3s 采样攒不满 3 点，
  *   趋势判定到不了输出，表现为「熄屏靠近/离开都不动作」。停扫/停服/蓝牙关即放锁。
  *   配合 root 下把本包加入 deviceidle 白名单效果最佳（见 README）。
  *
@@ -90,9 +90,10 @@ public class BleScanService extends Service {
     private static final String PRESENCE_PREFS = "mzd_ble_presence";
 
     /**
-     * v1.9.20：去抖趋势判定。不看单帧 RSSI，改为「自适应采样 + 10 点滑动均值 + 均值斜率」：
+     * v1.9.20：去抖趋势判定。不看单帧 RSSI，改为「自适应采样 + 滑动均值 + 均值斜率」：
      *   - 采样节流 SAMPLE_MS：无信号回调时看门狗 1 秒一检；一旦有目标回调，0.3 秒取一个样本。
-     *   - 去抖：AVG_POINTS=10 个样本（约 3 秒）滚动求均值，滤掉单帧抖动。
+     *   - 去抖：AVG_POINTS=3 个样本（约 0.9 秒）滚动求均值作为当前值。v1.9.84 由 10 点改 3 点：
+     *     10 点窗口太长，均值变动过小，信号变化被平滑掉；3 点均值响应快、仍能滤掉单帧毛刺。
      *   - 趋势：MEAN_POINTS 个连续均值做线性斜率拟合，看信号整体在变强还是变弱。
      *     接近 = 去抖均值>=【解锁阈值】 且 斜率不下降（上升或持平）→ 解锁；
      *     离开 = 去抖均值<【上锁阈值】 且 斜率明确为负（走低）→ 上锁；
@@ -100,7 +101,7 @@ public class BleScanService extends Service {
      *     断崖式消失（停服、熄屏、蓝牙关闭、设备掉线）没有采样过程，一律判异常、绝不锁车。
      */
     private static final long SAMPLE_MS = 300L;          // 有回调时的采样节流：0.3 秒
-    private static final int AVG_POINTS = 10;            // 滑动均值窗口：10 点 ≈ 3 秒
+    private static final int AVG_POINTS = 3;             // 滑动均值窗口：3 点 ≈ 0.9 秒（v1.9.84 由 10 点改 3 点）
     private static final int MEAN_POINTS = 5;            // 均值序列长度：用于斜率拟合
     private static final float SLOPE_EPS = 0.5f;         // 解锁侧斜率死区(dB/均值点)：斜率>=-0.5 视作不下降
     /** v1.9.21：上锁侧斜率门槛放宽到 -0.2——信号缓慢走低也能确认离开，堵住"稳定弱信号漏锁"。
@@ -211,7 +212,7 @@ public class BleScanService extends Service {
             if (strongEnough) lastSeen = now;   // 仅用于通知栏「多久前可见」
             else diagWeak.incrementAndGet();
 
-            // v1.9.20：单帧 RSSI 不再直接触发动作，必须经 0.3 秒采样→10 点均值→均值斜率去抖。
+            // v1.9.20：单帧 RSSI 不再直接触发动作，必须经 0.3 秒采样→3 点均值→均值斜率去抖。
             // v1.9.80：WiFi 暂停由全局闸门暂停实现（停扫、回调被 wifiPaused 拦截）；断崖式消失不产生弱信号趋势，故不会上锁。
             if (valid && !stopped && !wifiPaused) {
                 int trend = onRssiSample(now, rssi);
@@ -330,10 +331,10 @@ public class BleScanService extends Service {
     }
 
     /**
-     * v1.9.20：自适应采样 + 10 点滑动均值去抖 + 均值序列斜率判趋势。
+     * v1.9.20：自适应采样 + 滑动均值去抖 + 均值序列斜率判趋势。
      * 返回 TREND_STRONG / TREND_WEAK / TREND_NONE，真正的解锁/上锁由调用方在锁外执行。
      *
-     * 流程：每 0.3 秒收一个 RSSI 样本 → 攒满 10 点求滑动均值（≈3 秒窗口，滤单帧抖动）
+     * 流程：每 0.3 秒收一个 RSSI 样本 → 攒满 3 点求滑动均值（≈0.9 秒窗口，滤单帧抖动）
      *       → 每新增一个样本产出一个新均值，保留最近 5 个均值 → 最小二乘拟合斜率 → 判方向。
      * 判定用「去抖均值」而非单帧：均值>=阈值且斜率不下降=靠近；均值<阈值且斜率明确为负=离开。
      */
@@ -345,7 +346,7 @@ public class BleScanService extends Service {
             rssiSamples.addLast(new RssiSample(now, rssi));
             while (rssiSamples.size() > AVG_POINTS) rssiSamples.removeFirst();
 
-            // 未攒满 3 秒窗口：只样本不足，不下任何结论
+            // 未攒满 3 点窗口：样本不足，不下任何结论
             if (rssiSamples.size() < AVG_POINTS) return TREND_NONE;
 
             double sum = 0;
@@ -627,7 +628,7 @@ public class BleScanService extends Service {
         if (!stopped && scanning && btOn) acquireWakeLock();
         else releaseWakeLock();
 
-        // v1.9.20：离开判定改由扫描回调的「10 点均值 + 斜率」去抖趋势驱动。
+        // v1.9.20：离开判定改由扫描回调的「3 点均值 + 斜率」去抖趋势驱动。
         // 断崖式消失（停扫/熄屏/掉线）没有采样过程，一律视为异常，绝不因静默自动上锁。
         if (diagCb.get() > 0) persistDiag();
         postNotify(false);
@@ -876,7 +877,7 @@ public class BleScanService extends Service {
         String label = deviceLabel();
         String state = present ? "在附近" : "已离开";
         String title = "BLE · " + label + " · " + state;
-        // v1.9.23：折叠行原用「单帧 RSSI >= 解锁阈值」判达标，与真实判定（10 点去抖均值 +
+        // v1.9.23：折叠行原用「单帧 RSSI >= 解锁阈值」判达标，与真实判定（去抖均值 +
         // 双阈值 + 斜率）口径不一致，临界抖动时会显示相反结论。改用去抖均值，无均值时只报单帧不带结论。
         String rssi;
         if (!Float.isNaN(lastSmoothRssi)) {
@@ -906,7 +907,7 @@ public class BleScanService extends Service {
                 : (Math.round(lastSmoothRssi) + " dBm" + (Float.isNaN(lastSlope) ? ""
                 : " · 趋势 " + String.format("%+.2f", lastSlope)));
         int lockThreshold = Prefs.btLockRssiThreshold(c);
-        big.append("\n去抖：10 点均值 ").append(smooth)
+        big.append("\n去抖：").append(AVG_POINTS).append(" 点均值 ").append(smooth)
                 .append(" / 解锁≥").append(threshold).append(" / 上锁<").append(lockThreshold).append(" dBm");
         big.append("\n规则：均值≥解锁阈值且不走低才解锁 · 均值<上锁阈值且走低才上锁 ")
                 .append("(滞回 ").append(threshold - lockThreshold).append(" dB) · 10 秒窗口 · 解锁闩锁 ")
