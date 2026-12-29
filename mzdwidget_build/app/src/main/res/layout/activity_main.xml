@@ -551,6 +551,33 @@
                         android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:max="70" android:layout_marginTop="2dp" />
 
+                    <!-- ===== v1.9.85：BLE 熄屏首信号亮屏保活 ===== -->
+                    <CheckBox android:id="@+id/cb_ble_wake_screen"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="熄屏扫到首个信号时亮屏并保持（恢复全速扫描）" android:textSize="14sp"
+                        android:textColor="#444444" android:layout_marginTop="14dp" />
+                    <TextView
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="熄屏时系统会限制 BLE 扫描频率。开启后：从无信号到扫到第一个目标信号时自动点亮屏幕并保持设定时长（1~30 秒），期间恢复全速扫描持续采样；保持期满熄灭后若仍能扫到信号会再次唤醒，直至离开。仅 BLE 扫描方案生效。"
+                        android:textColor="#999999" android:textSize="12sp" android:layout_marginTop="2dp" />
+                    <LinearLayout android:id="@+id/section_ble_wake_screen"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="亮屏保持时长（1 ~ 30 秒，默认 10）" android:textColor="#555555"
+                            android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="8dp" />
+                        <TextView android:id="@+id/tv_ble_wake_screen_sec"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="10 秒" android:textColor="#8A1A2B" android:textSize="15sp"
+                            android:textStyle="bold" android:layout_marginTop="2dp" />
+                        <SeekBar android:id="@+id/sb_ble_wake_screen_sec"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:max="29" android:layout_marginTop="2dp" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="拖动即时生效；仅在开关开启时显示。" android:textColor="#999999"
+                            android:textSize="12sp" android:layout_marginTop="4dp" />
+                    </LinearLayout>
+
                     <TextView android:id="@+id/tv_ble_diag"
                         android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:text="" android:textColor="#888888"

@@ -144,6 +144,17 @@ public class BleScanService extends Service {
     private volatile boolean wifiPaused = false;
     private SharedPreferences presencePrefs;
 
+    /**
+     * v1.9.85：熄屏首信号亮屏保活。熄屏时系统会压低 BLE 扫描占空比，导致采样稀疏、去抖趋势
+     * 攒不满；从「无信号」到扫到第一个目标信号时点亮屏幕并保持 N 秒（1~30 可调），
+     * 期间系统恢复全速扫描持续采样。保持期满后屏幕可熄灭，下次再出现「无信号→首信号」会再次唤醒。
+     */
+    private volatile long lastTargetHitAt = 0L;   // 最近一次目标设备有效回调（elapsedRealtime）
+    /** 距上次目标回调超过该时长视为「无信号」，下一次回调即触发亮屏 */
+    private static final long SIGNAL_GAP_MS = 3000L;
+    private PowerManager.WakeLock screenWakeLock;
+    private volatile long screenWakeUntil = 0L;
+
     // v1.9.80：WiFi 判断仍唯一收归全局 BtWifiGuard，本服务只执行其结论（暂停/恢复），不自行监听网络。
 
     /**
@@ -215,6 +226,12 @@ public class BleScanService extends Service {
             // v1.9.20：单帧 RSSI 不再直接触发动作，必须经 0.3 秒采样→3 点均值→均值斜率去抖。
             // v1.9.80：WiFi 暂停由全局闸门暂停实现（停扫、回调被 wifiPaused 拦截）；断崖式消失不产生弱信号趋势，故不会上锁。
             if (valid && !stopped && !wifiPaused) {
+                // v1.9.85：熄屏下从「无信号」到扫到第一个目标信号 → 亮屏并保持 N 秒，恢复全速扫描
+                long prevHit = lastTargetHitAt;
+                lastTargetHitAt = now;
+                if (!isInteractiveNow() && (prevHit == 0L || now - prevHit >= SIGNAL_GAP_MS)) {
+                    wakeScreenForScan(now, prevHit == 0L ? -1L : now - prevHit);
+                }
                 int trend = onRssiSample(now, rssi);
                 if (trend == TREND_STRONG && !present && tryClaimActionWindow(now)) {
                     lockRetryPending = false; // v1.9.68：设备又回来了，取消待重试的上锁
@@ -311,12 +328,55 @@ public class BleScanService extends Service {
             if (pm != null) {
                 scanWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG + ":scan");
                 scanWakeLock.setReferenceCounted(false);
+                // v1.9.85：熄屏首信号亮屏锁（ACQUIRE_CAUSES_WAKEUP 点亮屏幕，SCREEN_BRIGHT 保持常亮到超时）
+                screenWakeLock = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                        | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE, TAG + ":screen");
+                screenWakeLock.setReferenceCounted(false);
             }
         } catch (Exception e) { screenOn = true; scanWakeLock = null; }
         IntentFilter sf = new IntentFilter();
         sf.addAction(Intent.ACTION_SCREEN_ON);
         sf.addAction(Intent.ACTION_SCREEN_OFF);
         try { registerReceiver(screenReceiver, sf); } catch (Exception ignored) { }
+    }
+
+    /** v1.9.85：当前屏幕是否点亮（直接问系统，不依赖广播缓存） */
+    private boolean isInteractiveNow() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Exception e) {
+            return screenOn;
+        }
+    }
+
+    /**
+     * v1.9.85：熄屏首信号亮屏保活。点亮屏幕并保持 Prefs.bleWakeScreenSec 秒（1~30，默认 10）。
+     * 非引用计数锁：保持期内再次触发只是续期，不会叠加。开关关闭时不动作。
+     */
+    private void wakeScreenForScan(long now, long gapMs) {
+        if (!Prefs.bleWakeScreenEnabled(this)) return;
+        if (screenWakeLock == null) return;
+        int sec = Prefs.bleWakeScreenSec(this);
+        try {
+            screenWakeLock.acquire(sec * 1000L);
+            screenWakeUntil = now + sec * 1000L;
+            diagLastEvent = "熄屏首信号→亮屏并保持 " + sec + " 秒";
+            CtrlLog.i(TAG, "【亮屏保活】熄屏从无信号到扫到首个信号"
+                    + (gapMs >= 0 ? "（距上次 " + gapMs + "ms）" : "") + "，亮屏并保持 " + sec + " 秒以恢复全速扫描");
+        } catch (Exception e) {
+            Log.w(TAG, "【亮屏保活】亮屏失败：" + e.getMessage());
+        }
+    }
+
+    /** v1.9.85：释放亮屏锁（停服/暂停/销毁时） */
+    private void releaseScreenWake() {
+        if (screenWakeLock != null) {
+            try {
+                if (screenWakeLock.isHeld()) screenWakeLock.release();
+            } catch (Exception ignored) { }
+        }
+        screenWakeUntil = 0L;
     }
 
     /** 清空趋势样本：切设备、蓝牙开、亮屏、服务停止时都要重新建立过程。 */
@@ -494,6 +554,7 @@ public class BleScanService extends Service {
         lockRetryPending = false;
         lockRetryAt = 0L;
         releaseWakeLock();
+        releaseScreenWake();
         setPresent(false);
         scanNote = "WiFi 节电暂停中，断开 WiFi 自动恢复";
         Log.i(TAG, "【WiFi 节电】已连 WiFi，BLE 暂停扫描（前台服务与通知保留）");
@@ -525,6 +586,7 @@ public class BleScanService extends Service {
         lockRetryPending = false;
         lockRetryAt = 0L;
         releaseWakeLock();
+        releaseScreenWake();
         main.removeCallbacks(watchdogLoop);
         main.removeCallbacksAndMessages(null);
         if (diagCb.get() > 0) persistDiag();
@@ -999,6 +1061,7 @@ public class BleScanService extends Service {
         wifiPaused = false;
         stopScanInternal();
         releaseWakeLock(); // v1.9.24： definitively 释放保活锁
+        releaseScreenWake(); // v1.9.85
         clearTrend();
         main.removeCallbacks(watchdogLoop);
         main.removeCallbacksAndMessages(null);

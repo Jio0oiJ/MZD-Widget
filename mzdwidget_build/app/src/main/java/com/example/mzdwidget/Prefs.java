@@ -25,6 +25,9 @@ public final class Prefs {
     private static final String K_BT_LOCK_TWICE = "bt_lock_twice";
     // v1.9.64：每下锁车间隔（默认 2000ms，可调 1000~4000ms），三下的两次补发间隔同样用它
     private static final String K_BT_LOCK_TWICE_MS = "bt_lock_twice_ms";
+    // v1.9.85：BLE 熄屏首信号亮屏保活（默认开）；无信号→扫到首信号时亮屏并保持 N 秒（1~30，默认 10）
+    private static final String K_BLE_WAKE_SCREEN = "ble_wake_screen";
+    private static final String K_BLE_WAKE_SCREEN_SEC = "ble_wake_screen_sec";
     // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
     private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
     private static final String K_A11Y_EVER_ON = "a11y_ever_on";
@@ -232,6 +235,22 @@ public final class Prefs {
     }
     public static void setBtLockTwiceMs(Context c, int ms) {
         btPrefs(c).edit().putInt(K_BT_LOCK_TWICE_MS, clamp(ms, 1000, 4000, 2000)).apply();
+    }
+
+    /* ===== v1.9.85：BLE 熄屏首信号亮屏保活（存 btPrefs，登出不清） ===== */
+    public static boolean bleWakeScreenEnabled(Context c) {
+        return btPrefs(c).getBoolean(K_BLE_WAKE_SCREEN, true);
+    }
+    public static void setBleWakeScreenEnabled(Context c, boolean enabled) {
+        btPrefs(c).edit().putBoolean(K_BLE_WAKE_SCREEN, enabled).apply();
+    }
+    /** 亮屏保持时长，默认 10 秒，可调 1~30 秒 */
+    public static int bleWakeScreenSec(Context c) {
+        int v = btPrefs(c).getInt(K_BLE_WAKE_SCREEN_SEC, 10);
+        return (v < 1 || v > 30) ? 10 : v;
+    }
+    public static void setBleWakeScreenSec(Context c, int sec) {
+        btPrefs(c).edit().putInt(K_BLE_WAKE_SCREEN_SEC, clamp(sec, 1, 30, 10)).apply();
     }
 
     /* ===== v1.9.60：Root 找回无障碍权限（清凭证不重置） ===== */

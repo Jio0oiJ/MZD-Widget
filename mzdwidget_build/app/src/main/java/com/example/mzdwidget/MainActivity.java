@@ -399,6 +399,37 @@ public class MainActivity extends Activity {
             }
         });
 
+        // v1.9.85：BLE 熄屏首信号亮屏保活——开关 + 保持时长滑块（1~30 秒，默认 10 秒）
+        CheckBox cbWake = findViewById(R.id.cb_ble_wake_screen);
+        LinearLayout secWake = findViewById(R.id.section_ble_wake_screen);
+        TextView tvWakeSec = findViewById(R.id.tv_ble_wake_screen_sec);
+        SeekBar sbWakeSec = findViewById(R.id.sb_ble_wake_screen_sec);
+        cbWake.setChecked(Prefs.bleWakeScreenEnabled(this));
+        sbWakeSec.setMax(29); // 30 - 1
+        int wakeSec = Prefs.bleWakeScreenSec(this);
+        sbWakeSec.setProgress(wakeSec - 1);
+        tvWakeSec.setText(wakeSec + " 秒");
+        secWake.setVisibility(cbWake.isChecked() ? View.VISIBLE : View.GONE);
+        sbWakeSec.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser) tvWakeSec.setText((progress + 1) + " 秒");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int val = s.getProgress() + 1;
+                Prefs.setBleWakeScreenSec(MainActivity.this, val);
+                tvWakeSec.setText(val + " 秒");
+                logMsg("BLE 熄屏亮屏保持时间已更新：" + val + " 秒");
+            }
+        });
+        cbWake.setOnCheckedChangeListener((v, checked) -> {
+            Prefs.setBleWakeScreenEnabled(MainActivity.this, checked);
+            secWake.setVisibility(checked ? View.VISIBLE : View.GONE);
+            logMsg(checked
+                    ? "BLE 熄屏首信号亮屏已开启：熄屏从无信号到扫到信号时亮屏并保持 " + Prefs.bleWakeScreenSec(MainActivity.this) + " 秒"
+                    : "BLE 熄屏首信号亮屏已关闭");
+        });
+
         btnPickBt.setOnClickListener(v -> {
             if (!hasBtPermission()) { requestBtPermission(); return; }
             startBleDevicePicker();
