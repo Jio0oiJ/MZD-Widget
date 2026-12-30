@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         }
     };
     private CheckBox cbWearEnable, cbSoundEnable, cbBtWifiSave, cbBtLockTwice, cbA11yRoot;
-    private Spinner spBtMode, spUnlockSound, spLockSound;
+    private Spinner spBtMode, spBleJudgeMode, spUnlockSound, spLockSound;
     private boolean btModeSpinnerInit = false; // 程序化 setSelection 时屏蔽 onItemSelected
     private TextView tvGattConnectSec, tvGattDisconnectSec, tvGattIntervalSec, tvGattReconnectSec;
     private TextView tvBtRssiValue, tvBtLockRssiValue;
@@ -302,6 +302,24 @@ public class MainActivity extends Activity {
                 new String[]{"关闭自动控车", "BLE 扫描方案", "GATT 连接方案"});
         modeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spBtMode.setAdapter(modeAdapter);
+
+        // v1.9.87：BLE 判定方式二选一（趋势判定 / 达标判定）
+        spBleJudgeMode = findViewById(R.id.sp_ble_judge_mode);
+        ArrayAdapter<String> judgeAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"趋势判定（3 点均值 + 斜率）", "达标判定（跨阈值 + 10 点均值）"});
+        judgeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spBleJudgeMode.setAdapter(judgeAdapter);
+        spBleJudgeMode.setSelection(Prefs.bleJudgeMode(this), false);
+        updateBleJudgeHint(Prefs.bleJudgeMode(this));
+        spBleJudgeMode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                Prefs.setBleJudgeMode(MainActivity.this, pos == 1 ? 1 : 0);
+                updateBleJudgeHint(pos == 1 ? 1 : 0);
+                logMsg("BLE 判定方式已切换为：" + (pos == 1 ? "达标判定（跨阈值后采 10 点求均值）" : "趋势判定（3 点均值 + 斜率）"));
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
 
         tvBtRssiValue = findViewById(R.id.tv_bt_rssi_value);
         tvBtLockRssiValue = findViewById(R.id.tv_bt_lock_rssi_value);
@@ -713,6 +731,14 @@ public class MainActivity extends Activity {
         spBtMode.setSelection(m == 1 ? 1 : (m == 2 ? 2 : 0), false);
         btModeSpinnerInit = false;
         updateBtModeSections(m);
+    }
+
+    /** v1.9.87：说明当前 BLE 判定方式的具体规则 */
+    private void updateBleJudgeHint(int mode) {
+        TextView hint = findViewById(R.id.tv_ble_judge_hint);
+        hint.setText(mode == 1
+                ? "达标判定：每 0.3 秒采一个信号。信号先低于解锁阈值再达到/高于解锁阈值后，连采 10 个信号，10 点均值 > 解锁阈值才解锁；先高于上锁阈值再低于上锁阈值后，连采 10 个信号，均值 < 上锁阈值才上锁。窗口内跌回反侧即作废重来。静默消失不锁车。"
+                : "趋势判定（当前默认）：每 0.3 秒采样，3 点均值去抖；均值达到解锁阈值且斜率不下降才解锁，跌破上锁阈值且持续走低才上锁。WiFi 节电由上方全局开关统一控制。");
     }
 
     /** 选中哪套方案就只显示哪套的阈值选项 */

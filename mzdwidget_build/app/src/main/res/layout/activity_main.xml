@@ -524,10 +524,16 @@
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="vertical" android:visibility="gone">
 
-                    <TextView
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="BLE 判定方式" android:textColor="#555555"
+                        android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="10dp" />
+                    <Spinner android:id="@+id/sp_ble_judge_mode"
                         android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="BLE 扫描方案（无需连接）：每 0.3 秒采样，3 点均值去抖；均值达标且不再走低才解锁，跌破上锁阈值且持续走低才上锁。WiFi 节电由上方全局开关统一控制。"
-                        android:textColor="#888888" android:textSize="12sp" android:layout_marginTop="10dp" />
+                        android:background="@drawable/btn_round_light" android:layout_marginTop="4dp" />
+                    <TextView android:id="@+id/tv_ble_judge_hint"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="" android:textColor="#888888" android:textSize="12sp"
+                        android:layout_marginTop="6dp" />
 
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:text="解锁信号阈值（dBm，-100 ~ -30，默认 -70）" android:textColor="#555555"
