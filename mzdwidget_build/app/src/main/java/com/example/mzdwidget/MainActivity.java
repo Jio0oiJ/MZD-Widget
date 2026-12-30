@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
         spBleJudgeMode = findViewById(R.id.sp_ble_judge_mode);
         ArrayAdapter<String> judgeAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item,
-                new String[]{"趋势判定（3 点均值 + 斜率）", "达标判定（跨阈值 + 10 点均值）"});
+                new String[]{"趋势判定（3 点均值 + 斜率）", "达标判定（跨阈值 + 采样均值）"});
         judgeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spBleJudgeMode.setAdapter(judgeAdapter);
         spBleJudgeMode.setSelection(Prefs.bleJudgeMode(this), false);
@@ -316,9 +316,30 @@ public class MainActivity extends Activity {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
                 Prefs.setBleJudgeMode(MainActivity.this, pos == 1 ? 1 : 0);
                 updateBleJudgeHint(pos == 1 ? 1 : 0);
-                logMsg("BLE 判定方式已切换为：" + (pos == 1 ? "达标判定（跨阈值后采 10 点求均值）" : "趋势判定（3 点均值 + 斜率）"));
+                logMsg("BLE 判定方式已切换为：" + (pos == 1 ? "达标判定（跨阈值后采 N 点求均值）" : "趋势判定（3 点均值 + 斜率）"));
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        // v1.9.88：达标判定采样次数滑块（3~30 次，默认 10）
+        TextView tvGateCount = findViewById(R.id.tv_ble_gate_count);
+        SeekBar sbGateCount = findViewById(R.id.sb_ble_gate_count);
+        sbGateCount.setMax(27);
+        int gateCount = Prefs.bleGateCount(this);
+        sbGateCount.setProgress(gateCount - 3);
+        tvGateCount.setText(gateCount + " 次（" + String.format("%.1f", gateCount * 0.3) + " 秒）");
+        sbGateCount.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser) tvGateCount.setText((progress + 3) + " 次（"
+                        + String.format("%.1f", (progress + 3) * 0.3) + " 秒）");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                int val = s.getProgress() + 3;
+                Prefs.setBleGateCount(MainActivity.this, val);
+                tvGateCount.setText(val + " 次（" + String.format("%.1f", val * 0.3) + " 秒）");
+                updateBleJudgeHint(Prefs.bleJudgeMode(MainActivity.this));
+                logMsg("BLE 达标判定采样次数已更新：" + val + " 次（约 " + String.format("%.1f", val * 0.3) + " 秒）");
+            }
         });
 
         tvBtRssiValue = findViewById(R.id.tv_bt_rssi_value);
@@ -736,9 +757,13 @@ public class MainActivity extends Activity {
     /** v1.9.87：说明当前 BLE 判定方式的具体规则 */
     private void updateBleJudgeHint(int mode) {
         TextView hint = findViewById(R.id.tv_ble_judge_hint);
+        int n = Prefs.bleGateCount(this);
         hint.setText(mode == 1
-                ? "达标判定：每 0.3 秒采一个信号。信号先低于解锁阈值再达到/高于解锁阈值后，连采 10 个信号，10 点均值 > 解锁阈值才解锁；先高于上锁阈值再低于上锁阈值后，连采 10 个信号，均值 < 上锁阈值才上锁。窗口内跌回反侧即作废重来。静默消失不锁车。"
+                ? "达标判定：每 0.3 秒采一个信号（RSSI 数值越大越靠近，如 -60 强于 -70）。信号由弱变强跨越解锁阈值后，连采 " + n
+                  + " 个信号，均值 > 解锁阈值才解锁；由强变弱跨越上锁阈值后，连采 " + n
+                  + " 个信号，均值 < 上锁阈值才上锁。窗口内跌回反侧即作废重来。静默消失不锁车。"
                 : "趋势判定（当前默认）：每 0.3 秒采样，3 点均值去抖；均值达到解锁阈值且斜率不下降才解锁，跌破上锁阈值且持续走低才上锁。WiFi 节电由上方全局开关统一控制。");
+        findViewById(R.id.section_ble_gate_count).setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
     }
 
     /** 选中哪套方案就只显示哪套的阈值选项 */

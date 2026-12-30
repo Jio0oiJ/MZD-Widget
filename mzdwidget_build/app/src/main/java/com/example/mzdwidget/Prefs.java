@@ -32,6 +32,8 @@ public final class Prefs {
     private static final String K_BLE_WAKE_SCREEN_GAP_SEC = "ble_wake_screen_gap_sec";
     // v1.9.87：BLE 判定方式（0=趋势判定，1=达标判定/10 点均值）
     private static final String K_BLE_JUDGE_MODE = "ble_judge_mode";
+    // v1.9.88：达标判定的采样次数（3~30 次，默认 10）
+    private static final String K_BLE_GATE_COUNT = "ble_gate_count";
     // v1.9.60：Root 找回无障碍权限（默认开）；仅对「曾手动授权过」的设备生效
     private static final String K_A11Y_ROOT_KEEP = "a11y_root_keep";
     private static final String K_A11Y_EVER_ON = "a11y_ever_on";
@@ -271,6 +273,14 @@ public final class Prefs {
     }
     public static void setBleJudgeMode(Context c, int mode) {
         btPrefs(c).edit().putInt(K_BLE_JUDGE_MODE, mode == 1 ? 1 : 0).apply();
+    }
+    /** v1.9.88：达标判定采样次数，默认 10 次，可调 3~30 次（0.9~9 秒） */
+    public static int bleGateCount(Context c) {
+        int v = btPrefs(c).getInt(K_BLE_GATE_COUNT, 10);
+        return (v < 3 || v > 30) ? 10 : v;
+    }
+    public static void setBleGateCount(Context c, int count) {
+        btPrefs(c).edit().putInt(K_BLE_GATE_COUNT, clamp(count, 3, 30, 10)).apply();
     }
 
     /* ===== v1.9.60：Root 找回无障碍权限（清凭证不重置） ===== */

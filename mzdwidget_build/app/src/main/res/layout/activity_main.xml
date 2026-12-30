@@ -534,6 +534,24 @@
                         android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:text="" android:textColor="#888888" android:textSize="12sp"
                         android:layout_marginTop="6dp" />
+                    <!-- v1.9.88：达标判定采样次数 3~30 次可调 -->
+                    <LinearLayout android:id="@+id/section_ble_gate_count"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" android:visibility="gone">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="达标判定采样次数（3 ~ 30 次，默认 10；每 0.3 秒 1 次）" android:textColor="#555555"
+                            android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="8dp" />
+                        <TextView android:id="@+id/tv_ble_gate_count"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="10 次（3.0 秒）" android:textColor="#8A1A2B" android:textSize="15sp"
+                            android:textStyle="bold" android:layout_marginTop="2dp" />
+                        <SeekBar android:id="@+id/sb_ble_gate_count"
+                            android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:max="27" android:layout_marginTop="2dp" />
+                        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="次数越多越稳、响应越慢；拖动即时生效，仅在达标判定模式显示。" android:textColor="#999999"
+                            android:textSize="12sp" android:layout_marginTop="4dp" />
+                    </LinearLayout>
 
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:text="解锁信号阈值（dBm，-100 ~ -30，默认 -70）" android:textColor="#555555"

@@ -111,8 +111,7 @@ public class BleScanService extends Service {
     private static final int TREND_STRONG = 1;
     private static final int TREND_WEAK = 2;
 
-    /** v1.9.87：达标判定（第二种 BLE 判定方式），采样 10 个信号求均值，跨阈值后确认 */
-    private static final int GATE_CONFIRM_POINTS = 10;
+    /** v1.9.87/88：达标判定（第二种 BLE 判定方式），跨阈值后采样 N 个信号求均值，N 可调（默认 10） */
     private static final int GATE_DIR_NONE = 0;
     private static final int GATE_DIR_UP = 1;   // 低于解锁阈值 → 达到/高于解锁阈值，采 10 点确认靠近
     private static final int GATE_DIR_DOWN = 2; // 高于/等于上锁阈值 → 低于上锁阈值，采 10 点确认离开
@@ -254,10 +253,12 @@ public class BleScanService extends Service {
                     setPresent(true);
                     diagUnlock.incrementAndGet();
                     diagLastEvent = judgeMode == 1
-                            ? "达标判定：10 点均值(" + Math.round(lastSmoothRssi) + ">" + threshold + ")→解锁"
+                            ? "达标判定：" + Prefs.bleGateCount(getApplicationContext())
+                              + " 点均值(" + Math.round(lastSmoothRssi) + ">" + threshold + ")→解锁"
                             : "去抖均值达标(" + Math.round(lastSmoothRssi) + "≥" + threshold + ")→解锁";
                     Log.i(TAG, judgeMode == 1
-                            ? "达标判定确认靠近：10 点均值=" + Math.round(lastSmoothRssi) + " dBm > 解锁阈值 "
+                            ? "达标判定确认靠近：" + Prefs.bleGateCount(getApplicationContext())
+                              + " 点均值=" + Math.round(lastSmoothRssi) + " dBm > 解锁阈值 "
                               + threshold + " dBm，触发解锁；回调累计=" + diagCb.get()
                             : "去抖趋势确认靠近：均值=" + Math.round(lastSmoothRssi) + " dBm ≥ 阈值 " + threshold
                               + " dBm，斜率=" + String.format("%.2f", lastSlope) + " dB/点，触发解锁；回调累计="
@@ -285,10 +286,12 @@ public class BleScanService extends Service {
                     diagLock.incrementAndGet();
                     int lockThreshold = Prefs.btLockRssiThreshold(getApplicationContext());
                     diagLastEvent = judgeMode == 1
-                            ? "达标判定：10 点均值(" + Math.round(lastSmoothRssi) + "<上锁" + lockThreshold + ")→上锁"
+                            ? "达标判定：" + Prefs.bleGateCount(getApplicationContext())
+                              + " 点均值(" + Math.round(lastSmoothRssi) + "<上锁" + lockThreshold + ")→上锁"
                             : "去抖均值走低(" + Math.round(lastSmoothRssi) + "<上锁" + lockThreshold + ")→上锁";
                     Log.i(TAG, judgeMode == 1
-                            ? "达标判定确认离开：10 点均值=" + Math.round(lastSmoothRssi) + " dBm < 上锁阈值 "
+                            ? "达标判定确认离开：" + Prefs.bleGateCount(getApplicationContext())
+                              + " 点均值=" + Math.round(lastSmoothRssi) + " dBm < 上锁阈值 "
                               + lockThreshold + " dBm，触发上锁；回调累计=" + diagCb.get()
                             : "去抖趋势确认离开：均值=" + Math.round(lastSmoothRssi) + " dBm < 上锁阈值 " + lockThreshold
                               + " dBm（解锁阈值 " + threshold + "），斜率=" + String.format("%.2f", lastSlope)
@@ -428,7 +431,7 @@ public class BleScanService extends Service {
     /**
      * v1.9.87：两种 BLE 判定方式统一入口，返回 TREND_STRONG / TREND_WEAK / TREND_NONE。
      * 0=趋势判定（v1.9.20 起的 3 点均值 + 5 点斜率去抖）；
-     * 1=达标判定（跨阈值后连续采 10 个信号，10 点均值越过阈值才确认）。
+     * 1=达标判定（跨阈值后连续采 N 个信号，N 点均值越过阈值才确认，N 可调默认 10）。
      * 判定方式切换时清空旧窗口，避免两套状态互相污染。
      */
     private int onRssiSample(long now, int rssi) {
@@ -518,8 +521,9 @@ public class BleScanService extends Service {
             lastSlope = Float.NaN;
             return TREND_NONE;
         }
+        int need = Prefs.bleGateCount(getApplicationContext());
         gateSamples.addLast(rssi);
-        while (gateSamples.size() > GATE_CONFIRM_POINTS) gateSamples.removeFirst();
+        while (gateSamples.size() > need) gateSamples.removeFirst();
         gateWindowProgress = gateSamples.size();
         double sum = 0;
         for (int v : gateSamples) sum += v;
@@ -527,7 +531,7 @@ public class BleScanService extends Service {
         lastSmoothRssi = mean;
         lastSlope = Float.NaN;
 
-        if (gateSamples.size() < GATE_CONFIRM_POINTS) return TREND_NONE;
+        if (gateSamples.size() < need) return TREND_NONE;
         int result = TREND_NONE;
         if (gateWindowDir == GATE_DIR_UP && mean > unlockT) result = TREND_STRONG;
         else if (gateWindowDir == GATE_DIR_DOWN && mean < lockT) result = TREND_WEAK;
@@ -1045,7 +1049,7 @@ public class BleScanService extends Service {
         String rssi;
         if (!Float.isNaN(lastSmoothRssi)) {
             int unlockT = Prefs.btRssiThreshold(c);
-            rssi = (Prefs.bleJudgeMode(c) == 1 ? "10点均值 " : "均值 ")
+            rssi = (Prefs.bleJudgeMode(c) == 1 ? Prefs.bleGateCount(c) + "点均值 " : "均值 ")
                     + Math.round(lastSmoothRssi) + " dBm / 解锁 " + unlockT
                     + (lastSmoothRssi >= unlockT ? " · 达标" : " · 未达标");
         } else if (hasRssi) {
@@ -1073,11 +1077,12 @@ public class BleScanService extends Service {
         int lockThreshold = Prefs.btLockRssiThreshold(c);
         boolean gateMode = Prefs.bleJudgeMode(c) == 1;
         if (gateMode) {
-            big.append("\n达标判定：10 点均值 ").append(smooth)
-                    .append("（窗口 ").append(gateWindowProgress).append("/10）")
+            int gateCount = Prefs.bleGateCount(c);
+            big.append("\n达标判定：").append(gateCount).append(" 点均值 ").append(smooth)
+                    .append("（窗口 ").append(gateWindowProgress).append("/").append(gateCount).append("）")
                     .append(" / 解锁>").append(threshold).append(" / 上锁<").append(lockThreshold).append(" dBm");
-            big.append("\n规则：低于解锁阈值→达到解锁阈值，10 点均值>解锁阈值才解锁；")
-                    .append("高于上锁阈值→低于上锁阈值，10 点均值<上锁阈值才上锁 ")
+            big.append("\n规则：低于解锁阈值→达到解锁阈值，").append(gateCount).append(" 点均值>解锁阈值才解锁；")
+                    .append("高于上锁阈值→低于上锁阈值，").append(gateCount).append(" 点均值<上锁阈值才上锁 ")
                     .append("(滞回 ").append(threshold - lockThreshold).append(" dB) · 10 秒窗口 · 解锁闩锁 ")
                     .append(Prefs.bleUnlockLatched(c) ? "已置位" : "未置位");
         } else {
@@ -1122,7 +1127,9 @@ public class BleScanService extends Service {
     /** 通知栏里直接说明当前判定状态，方便排查误锁误解锁 */
     private String guardText(long now) {
         if (Prefs.bleJudgeMode(this) == 1) {
-            String phase = gateWindowProgress > 0 ? "10 点窗口 " + gateWindowProgress + "/10"
+            int gateCount = Prefs.bleGateCount(this);
+            String phase = gateWindowProgress > 0
+                    ? gateCount + " 点窗口 " + gateWindowProgress + "/" + gateCount
                     : "等待跨阈值";
             return "达标判定 · 0.3 秒采样 / " + phase + (screenOn ? "" : " · 熄屏中");
         }
